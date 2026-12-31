@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Geçit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: deneysel bir test tesisi, sakin ve klinik ama oyunbaz
+   IDEA: beyaz test panelleri ile karanlık metal arasında iki renkli geçit
+   PICTURE: oyun alanının kendisi, çerçeveli bir test odası
+   COLOUR and TYPE: gece laciverti zemin, camgöbeği + pembe geçitler; Chakra Petch + Inter
+   LAYOUT: ortada tam ekran oyun, üstünde ince bilgi şeridi */
+:root{color-scheme:dark;--bg:#0a0d14;--ink:#e8eef6;--dim:#8a96a8;--a:#29e3ff;--b:#ff4fd2}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:radial-gradient(1200px 700px at 50% 40%,#141a26,#06080d);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow:hidden}
+#wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+#stage{position:relative;user-select:none;-webkit-user-select:none}
+canvas{display:block;border-radius:8px;box-shadow:0 0 0 1px #222b3a,0 30px 80px #000a;cursor:crosshair;background:#0d111a}
+.ov{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#05070cdd;border-radius:8px;backdrop-filter:blur(3px)}
+.ov[hidden]{display:none}
+.card{text-align:center;max-width:560px;padding:24px}
+h1{font:700 64px/1 'Chakra Petch',sans-serif;margin:0 0 6px;letter-spacing:.02em;background:linear-gradient(90deg,var(--a),#fff 50%,var(--b));-webkit-background-clip:text;background-clip:text;color:transparent}
+h2{font:700 34px/1.1 'Chakra Petch',sans-serif;margin:0 0 10px}
+p{color:var(--dim);margin:6px 0}
+.keys{display:grid;grid-template-columns:auto auto;gap:4px 16px;justify-content:center;margin:18px 0;text-align:left;font-size:14px}
+.keys b{color:var(--ink);font-weight:600}
+.lv{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:14px}
+button{font:600 16px Inter,sans-serif;color:#05070c;background:var(--ink);border:0;border-radius:8px;padding:12px 22px;min-height:44px;cursor:pointer}
+button:focus-visible{outline:2px solid var(--a);outline-offset:3px}
+button.sm{min-width:48px;padding:10px;background:#1b2332;color:var(--ink)}
+button.sm:disabled{opacity:.3;cursor:default}
+button.go{background:linear-gradient(90deg,var(--a),var(--b))}
+#restart{position:absolute;top:4px;right:4px;min-height:0;padding:3px 10px;font-size:12px;background:#1b2332;color:var(--ink);border:1px solid #2c3648;border-radius:6px}
+#restart:hover{background:#26324a}
+#restart[hidden]{display:none}
+/* tam ekran + dokunmatik */
+body.rot #wrap{inset:auto;left:50%;top:50%;transform:translate(-50%,-50%) rotate(90deg)}
+body.full canvas{border-radius:0}
+#tools{position:absolute;top:max(8px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));display:flex;flex-direction:column;gap:8px;z-index:5}
+.tb,.pb{display:grid;place-items:center;padding:0;background:#ffffff1c;color:#ffffffc8;border:1px solid #ffffff3a;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+.tb{width:44px;height:44px;border-radius:10px}
+.tb svg,.pb svg{width:50%;height:50%;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.tb[hidden],#pad[hidden]{display:none}
+#pad{position:absolute;inset:0;pointer-events:none;z-index:4}
+#pad>div{position:absolute;bottom:max(16px,env(safe-area-inset-bottom));display:grid;grid-template-columns:auto auto;gap:12px}
+#pl{left:max(16px,env(safe-area-inset-left))}
+#pr{right:max(16px,env(safe-area-inset-right))}
+.pb{width:64px;height:64px;border-radius:50%;pointer-events:auto}
+.pb.on{background:#ffffff55}
+#pA{background:#29e3ff30;border-color:#29e3ffa0}
+#pA.on{background:#29e3ff90}
+#pB{background:#ff4fd230;border-color:#ff4fd2a0}
+#pB.on{background:#ff4fd290}
+.th{display:none}
+body.touch canvas{touch-action:none}
+body.touch #restart,body.touch .keys{display:none}
+body.touch .th{display:block;margin:14px 0}
+body.touch .ov{position:fixed;border-radius:0;align-items:flex-start;overflow:auto;z-index:3}
+body.touch .card{margin:auto;padding:16px 60px}
+body.touch h1{font-size:44px}
+body.touch h2{font-size:26px}
+</style>
+</head>
+<body>
+<div id="wrap"><div id="stage">
+<canvas id="c" width="960" height="544"></canvas>
+<div class="ov" id="title"><div class="card">
+  <h1>GEÇİT</h1>
+  <p>İki renkli geçit tabancasıyla on bir test odasını geç.</p>
+  <div class="keys">
+    <b>A / D, ← →</b><span>yürü</span>
+    <b>W, Boşluk</b><span>zıpla</span>
+    <b>Sol tık</b><span>camgöbeği geçit</span>
+    <b>Sağ tık</b><span>pembe geçit</span>
+    <b>E</b><span>küpü al / bırak</span>
+    <b>R</b><span>odayı baştan al</span>
+    <b>Esc</b><span>duraklat</span>
+  </div>
+  <p class="th">Parmağını odada gezdirip nişan al, renkli tuşlarla geçit aç.</p>
+  <button class="go" id="play">Başla</button>
+  <div class="lv" id="lvls"></div>
+</div></div>
+<button id="restart" hidden title="Odayı baştan al (R)">↻ Yeniden (R)</button>
+<div class="ov" id="msg" hidden><div class="card"><h2 id="msgT"></h2><p id="msgP"></p><div style="margin-top:16px"><button class="go" id="msgB">Devam</button></div></div></div>
+</div>
+<div id="pad" hidden>
+  <div id="pl">
+    <button class="pb" id="pL" aria-label="Sola yürü"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button class="pb" id="pR" aria-label="Sağa yürü"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+  </div>
+  <div id="pr">
+    <button class="pb" id="pA" aria-label="Camgöbeği geçit"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="5" ry="9"/></svg></button>
+    <button class="pb" id="pB" aria-label="Pembe geçit"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="5" ry="9"/></svg></button>
+    <button class="pb" id="pE" aria-label="Küpü al veya bırak"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg></button>
+    <button class="pb" id="pJ" aria-label="Zıpla"><svg viewBox="0 0 24 24"><path d="M12 20V5M5 11l7-7 7 7"/></svg></button>
+  </div>
+</div>
+<div id="tools">
+  <button class="tb" id="tF" aria-label="Tam ekran" title="Tam ekran"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+  <button class="tb" id="tP" aria-label="Duraklat" hidden><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+  <button class="tb" id="tR" aria-label="Odayı baştan al" hidden><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5"/></svg></button>
+</div>
+</div>
+<script>
+{
+const T=32,COLS=30,ROWS=17,W=960,H=544;
+const GRAV=1500,JUMP=540,RUN=230,ACC_G=2600,ACC_A=1300,MAXF=1500;
+const LEVELS=[
+{name:'1 · İlk geçit',hint:'Sol tık camgöbeği, sağ tık pembe geçit açar. Yalnızca beyaz paneller tutar. Birini duvara, birini tavana aç.',map:[
+'XXXXXXXXXXXXXXX##############X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............X...............X',
+'X............X...............X',
+'X............X...............X',
+'X............X...............X',
+'X............X...............X',
+'#............X...............X',
+'#.P..........X............E..X',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX']},
+{name:'2 · Asit havuzu',hint:'Havuz atlanamayacak kadar geniş. İki uçtaki beyaz duvarları birbirine bağla.',map:[
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'#............................#',
+'#.P........................E.#',
+'XXXXXXXX..............XXXXXXXX',
+'XXXXXXXX^^^^^^^^^^^^^^XXXXXXXX',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX']},
+{name:'3 · Küp',hint:'Kapı, düğmeye bir şey basarken açılır. Çıkıntıdaki küpü getir. E ile al, E ile bırak.',map:[
+'XXXXXXXXXXXXXXXXXXXXXX#######X',
+'X....X.......................X',
+'X....X.......................X',
+'X....X.......................X',
+'X....X.......................X',
+'X....X.......................X',
+'X....X.......................X',
+'X....X..................C....X',
+'X....X...............XXXXXXXXX',
+'X....X.......................X',
+'X....D.......................X',
+'X....D.......................X',
+'X....D.......................X',
+'X....D.......................#',
+'X.E..D.....P......B..........#',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX']},
+{name:'4 · Öbür kıyı',hint:'Küp asidin öbür yanında, düğme bu yanda. Yerdeki bir geçidin üstüne basarsan içine düşersin.',map:[
+'XX######XXXXXXXXXXXXX####XXXXX',
+'X........................X...X',
+'X........................X...X',
+'X........................X...X',
+'X........................X...X',
+'X........................X...X',
+'X........................X...X',
+'X........................X...X',
+'X........................X...X',
+'X........................D...X',
+'X........................D...X',
+'#........................D...X',
+'#.P.B.................C..D.E.X',
+'XXXXXXXXX............####XXXXX',
+'XXXXXXXXX^^^^^^^^^^^^XXXXXXXXX',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX']},
+{name:'5 · Fırlatma',hint:'Mavi cam geçit tutmaz ama atışlar içinden geçer. Hızlı giren hızlı çıkar: yüksekten düş, duvardan uçarak çık.',map:[
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+'X.............P..............X',
+'X............GGGG............X',
+'#............................X',
+'#............................X',
+'#............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X.........................E..X',
+'X.................XXXXXXXXXXXX',
+'X^^^^^######^^^^^^XXXXXXXXXXXX',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX']},
+{name:'6 · Yukarı',hint:'Yere açılan iki geçit: hangi hızla düşersen o hızla yukarı fırlarsın.',map:[
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+'X............G...............X',
+'X............G...............X',
+'X.P..........G...............X',
+'XGGGGG.......G...............X',
+'X............G............E..X',
+'X............G........XXXXXXXX',
+'X............G...............X',
+'X............G...............X',
+'X............G...............X',
+'X............G...............X',
+'X............G...............X',
+'X............G...............X',
+'X............G...............X',
+'XXXXX########XXX######XXXXXXXX',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX']},
+{name:'7 · İki düğme',hint:'Kapı için iki düğmeye de bir şey basmalı. Yerdeki beyaz panele basarsan içine düşersin.',map:[
+'X######XXXXXXXXXXXXXXXXXXXXXXX',
+'X......................X.....X',
+'X......................X.....X',
+'X......................X.....X',
+'X......................X.....X',
+'X......................X.....X',
+'X......................X.....X',
+'X.C....................X.....X',
+'XXXXXXXX...............X.....X',
+'X......................X.....X',
+'X......................D.....X',
+'X......................D.....X',
+'X......................D.....X',
+'X......................D.....X',
+'X.......C..B..P...B....D...E.X',
+'XXX####XXXXXXXXXXXXXXXXXXXXXXX',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX']},
+{name:'8 · Cam kafes',hint:'Kafesin kapısı düğmeye bağlı. Küp başka bir cam kafeste duruyor.',map:[
+'XXXXXXXXXX#####XXXXXXXXXXXXXXX',
+'X.........G...G..............X',
+'X.........G...G..............X',
+'X.........G...G..............X',
+'X.........G...G..............X',
+'X.........G.C.G..............X',
+'X.........GG##G..............X',
+'X..........XXXX..............X',
+'X............................X',
+'X............................X',
+'XGGGGGGG.....................X',
+'X......G.....................X',
+'X......G.....................X',
+'#......D.....................X',
+'#.P.B..D...................E.X',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX']},
+{name:'9 · Uzaktan küp',hint:'Küpe ulaşamazsın ama küp de geçitten düşebilir.',map:[
+'XXXXXXX###XXXXXXXXXXXXXXXXXXXX',
+'X...X......G.................X',
+'X...X......G.................X',
+'X...D......G.................X',
+'X...D......G.................X',
+'X...D......G.................X',
+'X.E.D..PB..G.................X',
+'XXXXXXXXGGGG.................X',
+'X............................X',
+'X............................X',
+'X...................GGGGGG...X',
+'X...................G....G...X',
+'X...................G....G...X',
+'X...................G....G...X',
+'X...................G.C..G...X',
+'XXXXXXXXXXXXXXXXXXXXX####XXXXX',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX']},
+{name:'10 · Küple uçuş',hint:'Küpü elinde tutarken de fırlayabilirsin.',map:[
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+'X.............PC........X....X',
+'X............GGGG.......X....X',
+'#.......................X....X',
+'#.......................X....X',
+'#.......................X....X',
+'X.......................X....X',
+'X.......................X....X',
+'X.......................X....X',
+'X.......................D....X',
+'X.......................D....X',
+'X.......................D....X',
+'X....................B..D..E.X',
+'X.................XXXXXXXXXXXX',
+'X^^^^^######^^^^^^XXXXXXXXXXXX',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX']},
+{name:'11 · Düşerken nişan',hint:'Zeminle tavanı bağla ve düşmeye başla. Hızlanınca geçitlerden birini havadayken duvara taşı.',map:[
+'XXX####XXXXXXXXXXXXXXXXXXXXXXX',
+'X............................X',
+'#............................X',
+'#............................X',
+'#............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X............................X',
+'X........................E...X',
+'X..................XXXXXXXXXXX',
+'XP.................XXXXXXXXXXX',
+'XXX####^^^^^^^^^^^^^XXXXXXXXXX',
+'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX']}
+];
+
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const $=id=>document.getElementById(id);
+let grid,player,cubes,portals,doorsOpen,doorAnim,buttons,levelIdx=0,particles=[],held=null;
+let state='title',time=0,levelTime=0,deaths=0,flash=0,mouse={x:W/2,y:H/2},aimHit=null,shake=0,winT=0;
+let best=0;try{best=+localStorage.getItem('gecit-best')||0}catch(e){}
+const keys={};let jumpBuf=0,coyote=0;
+let staticLayer=document.createElement('canvas');staticLayer.width=W;staticLayer.height=H;
+
+/* ---------- ses ---------- */
+let ac=null;
+function snd(f1,f2,dur,type='sine',vol=.12){
+  try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+  const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;
+  o.type=type;o.frequency.setValueAtTime(f1,t);o.frequency.exponentialRampToValueAtTime(f2,t+dur);
+  g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);
+  o.connect(g).connect(ac.destination);o.start(t);o.stop(t+dur);}catch(e){}
+}
+
+/* ---------- bölüm ---------- */
+function body(x,y,w,h,kind){return{x,y,w,h,vx:0,vy:0,onGround:false,kind,sx:x,sy:y}}
+function load(i){
+  levelIdx=i;const L=LEVELS[i];grid=L.map.map(r=>r.split(''));
+  cubes=[];buttons=[];portals={a:null,b:null};held=null;doorsOpen=false;doorAnim=0;particles=[];levelTime=0;
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+    const ch=grid[y][x];
+    if(ch==='P'){player=body(x*T+T/2,(y+1)*T-14,20,28,'p');player.face=1;grid[y][x]='.'}
+    else if(ch==='C'){cubes.push(body(x*T+T/2,(y+1)*T-11,22,22,'c'));grid[y][x]='.'}
+    else if(ch==='B'){buttons.push({x,y,on:false});grid[y][x]='.'}
+  }
+  renderStatic();
+}
+const tileAt=(x,y)=>(x<0||y<0||x>=COLS||y>=ROWS)?'X':grid[y][x];
+const solid=ch=>ch==='#'||ch==='X'||ch==='G'||(ch==='D'&&!doorsOpen);
+
+/* ---------- geçit mantığı ---------- */
+const both=()=>portals.a&&portals.b;
+function aligned(b,p){
+  if(p.nx!==0)return b.y-b.h/2>=p.t0-.5&&b.y+b.h/2<=p.t1+.5;
+  return b.x-b.w/2>=p.t0-.5&&b.x+b.w/2<=p.t1+.5;
+}
+function sideD(b,p){return(b.x-p.fx)*p.nx+(b.y-p.fy)*p.ny}
+function skip(cx,cy,b){
+  if(!both())return false;const k=cx+','+cy;
+  for(const p of [portals.a,portals.b])if(p.keys.has(k)&&aligned(b,p)&&sideD(b,p)>-T)return true;
+  return false;
+}
+function overlaps(b){
+  const c0=Math.floor((b.x-b.w/2)/T),c1=Math.floor((b.x+b.w/2-.001)/T),r0=Math.floor((b.y-b.h/2)/T),r1=Math.floor((b.y+b.h/2-.001)/T);
+  const out=[];
+  for(let y=r0;y<=r1;y++)for(let x=c0;x<=c1;x++)if(solid(tileAt(x,y))&&!skip(x,y,b))out.push([x,y]);
+  return out;
+}
+function collide(b,axis){
+  const hits=overlaps(b);if(!hits.length)return;
+  if(axis==='x'){
+    if(b.vx>0)b.x=Math.min(...hits.map(h=>h[0]*T))-b.w/2;
+    else if(b.vx<0)b.x=Math.max(...hits.map(h=>(h[0]+1)*T))+b.w/2;
+    else return;
+    b.vx=0;
+  }else{
+    if(b.vy>0){b.y=Math.min(...hits.map(h=>h[1]*T))-b.h/2;b.onGround=true}
+    else if(b.vy<0)b.y=Math.max(...hits.map(h=>(h[1]+1)*T))+b.h/2;
+    else return;
+    b.vy=0;
+  }
+}
+function teleport(b,A,B){
+  const ang=Math.atan2(B.ny,B.nx)-Math.atan2(-A.ny,-A.nx),c=Math.cos(ang),s=Math.sin(ang);
+  const rot=(x,y)=>[x*c-y*s,x*s+y*c];
+  const tAx=-A.ny,tAy=A.nx,tBx=-B.ny,tBy=B.nx;
+  const rel=(b.x-A.fx)*tAx+(b.y-A.fy)*tAy;
+  const [ox,oy]=rot(tAx*rel,tAy*rel);
+  const vert=B.nx!==0,halfN=vert?b.w/2:b.h/2,halfT=vert?b.h/2:b.w/2,lim=T-halfT;
+  const relB=Math.max(-lim,Math.min(lim,ox*tBx+oy*tBy));
+  burst(A.fx,A.fy,A.col,10);
+  b.x=B.fx+B.nx*(halfN+1)+tBx*relB;b.y=B.fy+B.ny*(halfN+1)+tBy*relB;
+  const [vx,vy]=rot(b.vx,b.vy);
+  let sp=vx*B.nx+vy*B.ny;const tg=vx*tBx+vy*tBy;
+  sp=Math.max(sp,B.ny<0?260:140);
+  b.vx=B.nx*sp+tBx*tg*.5;b.vy=B.ny*sp+tBy*tg*.5;
+  burst(B.fx,B.fy,B.col,14);
+  if(b.kind==='p'){snd(300,900,.18,'triangle',.08);coyote=0}
+}
+function checkPortal(b){
+  if(!both())return;
+  for(const [A,B] of [[portals.a,portals.b],[portals.b,portals.a]]){
+    const d=sideD(b,A);
+    if(d<0&&d>-T&&aligned(b,A)){teleport(b,A,B);return}
+  }
+}
+function move(b,dt){
+  const steps=Math.max(1,Math.ceil(Math.max(Math.abs(b.vx),Math.abs(b.vy))*dt/6)),sdt=dt/steps;
+  b.onGround=false;
+  for(let i=0;i<steps;i++){
+    b.x+=b.vx*sdt;collide(b,'x');
+    b.y+=b.vy*sdt;collide(b,'y');
+    checkPortal(b);
+  }
+}
+
+/* ---------- atış ---------- */
+function raycast(x0,y0,dx,dy){
+  let cx=Math.floor(x0/T),cy=Math.floor(y0/T);
+  const sx=dx>0?1:-1,sy=dy>0?1:-1,tdx=Math.abs(T/dx),tdy=Math.abs(T/dy);
+  let tmx=dx>0?((cx+1)*T-x0)/dx:dx<0?(cx*T-x0)/dx:Infinity;
+  let tmy=dy>0?((cy+1)*T-y0)/dy:dy<0?(cy*T-y0)/dy:Infinity;
+  let t=0,nx=0,ny=0;
+  for(let i=0;i<120;i++){
+    if(tmx<tmy){t=tmx;tmx+=tdx;cx+=sx;nx=-sx;ny=0}else{t=tmy;tmy+=tdy;cy+=sy;nx=0;ny=-sy}
+    const ch=tileAt(cx,cy);
+    if(ch==='G')continue;
+    if(solid(ch))return{cx,cy,nx,ny,ch,x:x0+dx*t,y:y0+dy*t};
+  }
+  return null;
+}
+function tryPortal(hit,which,commit){
+  if(!hit||hit.ch!=='#')return null;
+  const {cx,cy,nx,ny}=hit,vert=nx!==0;
+  const frac=vert?(hit.y-cy*T)/T:(hit.x-cx*T)/T,pref=frac<.5?-1:1;
+  const blocked=(x,y)=>{const ch=tileAt(x,y);return solid(ch)||ch==='D'||ch==='G'};
+  if(blocked(cx+nx,cy+ny))return null;
+  for(const d of [pref,-pref]){
+    const c2=vert?[cx,cy+d]:[cx+d,cy];
+    if(tileAt(c2[0],c2[1])!=='#'||blocked(c2[0]+nx,c2[1]+ny))continue;
+    const tiles=[[cx,cy],c2],other=portals[which==='a'?'b':'a'];
+    if(other&&other.nx===nx&&other.ny===ny&&tiles.some(t=>other.keys.has(t[0]+','+t[1])))continue;
+    let fx,fy,t0,t1;
+    if(vert){fx=nx>0?(cx+1)*T:cx*T;const r=Math.min(cy,c2[1]);t0=r*T;t1=(r+2)*T;fy=(t0+t1)/2}
+    else{fy=ny>0?(cy+1)*T:cy*T;const r=Math.min(cx,c2[0]);t0=r*T;t1=(r+2)*T;fx=(t0+t1)/2}
+    const p={nx,ny,fx,fy,t0,t1,keys:new Set(tiles.map(t=>t[0]+','+t[1])),born:time,col:which==='a'?'#29e3ff':'#ff4fd2'};
+    if(commit)portals[which]=p;
+    return p;
+  }
+  return null;
+}
+function shoot(which){
+  const ox=player.x,oy=player.y-4,dx=mouse.x-ox,dy=mouse.y-oy,l=Math.hypot(dx,dy)||1;
+  const hit=raycast(ox,oy,dx/l,dy/l);if(!hit)return;
+  const col=which==='a'?'#29e3ff':'#ff4fd2';
+  shots.push({x0:ox,y0:oy,x1:hit.x,y1:hit.y,col,t:.15});
+  if(tryPortal(hit,which,true)){snd(which==='a'?620:440,which==='a'?1200:880,.12,'square',.05);burst(hit.x,hit.y,col,16)}
+  else{snd(180,90,.12,'sawtooth',.05);burst(hit.x,hit.y,'#9aa4b4',6)}
+}
+let shots=[];
+
+/* ---------- küp ---------- */
+function toggleCube(){
+  if(held){
+    const c=held;held=null;
+    c.x=player.x+player.face*(player.w/2+c.w/2+2);c.y=player.y-3;
+    if(overlaps(c).length){c.x=player.x;c.y=player.y-player.h/2-c.h/2-1}
+    if(overlaps(c).length){c.x=player.x;c.y=player.y}
+    c.vx=player.vx*.6;c.vy=Math.min(0,player.vy);snd(500,300,.08,'triangle',.06);
+    return;
+  }
+  let near=null,nd=46;
+  for(const c of cubes){const d=Math.hypot(c.x-player.x,c.y-player.y);if(d<nd){nd=d;near=c}}
+  if(near){held=near;snd(300,500,.08,'triangle',.06)}
+}
+
+/* ---------- güncelleme ---------- */
+function die(){
+  deaths++;flash=1;shake=.3;snd(200,40,.4,'sawtooth',.1);burst(player.x,player.y,'#7dff5a',30);
+  const keep=particles;load(levelIdx);particles=keep;
+}
+function inAcid(b){
+  const c0=Math.floor((b.x-b.w/2)/T),c1=Math.floor((b.x+b.w/2-.001)/T),r0=Math.floor((b.y-b.h/2)/T),r1=Math.floor((b.y+b.h/2-.001)/T);
+  for(let y=r0;y<=r1;y++)for(let x=c0;x<=c1;x++)if(tileAt(x,y)==='^'&&b.y+b.h/2>y*T+12)return true;
+  return false;
+}
+const approach=(v,t,d)=>v<t?Math.min(t,v+d):Math.max(t,v-d);
+function update(dt){
+  time+=dt;
+  for(const s of shots)s.t-=dt;shots=shots.filter(s=>s.t>0);
+  for(const p of particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=300*dt;p.life-=dt}
+  particles=particles.filter(p=>p.life>0);
+  flash=Math.max(0,flash-dt*2.5);shake=Math.max(0,shake-dt);
+  if(state!=='play'){return}
+  levelTime+=dt;
+  const b=player;
+  const dir=((keys.KeyD||keys.ArrowRight)?1:0)-((keys.KeyA||keys.ArrowLeft)?1:0);
+  const target=dir*RUN;
+  if(b.onGround)b.vx=approach(b.vx,target,ACC_G*dt);
+  else if(dir===0){if(Math.abs(b.vx)<=RUN)b.vx=approach(b.vx,0,500*dt);else b.vx=approach(b.vx,0,120*dt)}
+  else if(!(Math.sign(dir)===Math.sign(b.vx)&&Math.abs(b.vx)>RUN))b.vx=approach(b.vx,target,ACC_A*dt);
+  player.face=mouse.x>=b.x?1:-1;
+  coyote=b.onGround?.09:coyote-dt;jumpBuf-=dt;
+  if(jumpBuf>0&&coyote>0){b.vy=-JUMP;jumpBuf=0;coyote=0;snd(300,520,.09,'triangle',.05)}
+  b.vy=Math.min(MAXF,b.vy+GRAV*dt);
+  move(b,dt);
+  for(const c of cubes){
+    if(c===held)continue;
+    c.vy=Math.min(MAXF,c.vy+GRAV*dt);move(c,dt);
+    if(c.onGround)c.vx*=Math.pow(.002,dt);
+    if(inAcid(c)||c.y>H+100){burst(c.x,c.y,'#7dff5a',14);c.x=c.sx;c.y=c.sy;c.vx=c.vy=0}
+  }
+  if(held){held.x=b.x+b.face*(b.w/2+held.w/2+2);held.y=b.y-3;held.vx=b.vx;held.vy=b.vy}
+  // düğmeler & kapılar
+  let all=buttons.length>0;
+  for(const bt of buttons){
+    const x0=bt.x*T+3,x1=bt.x*T+T-3,y0=(bt.y+1)*T-8,y1=(bt.y+1)*T;
+    const was=bt.on;
+    bt.on=[b,...cubes.filter(c=>c!==held)].some(o=>o.x+o.w/2>x0&&o.x-o.w/2<x1&&o.y+o.h/2>y0&&o.y-o.h/2<y1);
+    if(bt.on!==was)snd(bt.on?500:350,bt.on?800:200,.1,'square',.05);
+    all=all&&bt.on;
+  }
+  if(all!==doorsOpen){
+    if(!all&&overlaps({x:b.x,y:b.y,w:b.w,h:b.h}).length===0){doorsOpen=all}
+    else doorsOpen=all;
+    if(!doorsOpen&&doorTouch(b))doorsOpen=true;
+  }
+  doorAnim=approach(doorAnim,doorsOpen?1:0,dt*4);
+  if(inAcid(b)||b.y>H+100){die();return}
+  // çıkış
+  const ex=Math.floor(b.x/T),ey=Math.floor(b.y/T);
+  if(tileAt(ex,ey)==='E')win();
+}
+function doorTouch(b){
+  const c0=Math.floor((b.x-b.w/2)/T),c1=Math.floor((b.x+b.w/2-.001)/T),r0=Math.floor((b.y-b.h/2)/T),r1=Math.floor((b.y+b.h/2-.001)/T);
+  for(let y=r0;y<=r1;y++)for(let x=c0;x<=c1;x++)if(tileAt(x,y)==='D')return true;
+  return false;
+}
+function win(){
+  state='won';snd(523,1046,.25,'triangle',.08);setTimeout(()=>snd(784,1568,.3,'triangle',.07),120);
+  burst(player.x,player.y,'#ffffff',30);
+  const next=levelIdx+1;
+  if(next>best){best=next;try{localStorage.setItem('gecit-best',best)}catch(e){}}
+  clearTimeout(winTimer);winTimer=setTimeout(()=>{
+    if(next>=LEVELS.length){showMsg('Tüm odalar geçildi','Toplam ölüm: '+deaths+'. Tesis seninle gurur duyuyor.','Baştan oyna',()=>{deaths=0;start(0)})}
+    else showMsg('Oda geçildi',LEVELS[levelIdx].name+' · '+levelTime.toFixed(1)+' sn','Sonraki oda',()=>start(next));
+  },650);
+}
+function showMsg(t,p,btn,fn){$('msgT').textContent=t;$('msgP').textContent=p;$('msgB').textContent=btn;$('msg').hidden=false;msgFn=fn;setTimeout(()=>$('msgB').focus(),0)}
+let msgFn=null;
+let winTimer=0;
+function start(i){clearTimeout(winTimer);$('title').hidden=true;$('msg').hidden=true;$('restart').hidden=false;load(i);state='play';if(document.activeElement&&document.activeElement.blur)document.activeElement.blur()}
+function restart(){msgFn=null;start(levelIdx);snd(500,250,.12,'triangle',.05)}
+
+/* ---------- çizim ---------- */
+function renderStatic(){
+  const g=staticLayer.getContext('2d');g.clearRect(0,0,W,H);
+  const bg=g.createLinearGradient(0,0,0,H);bg.addColorStop(0,'#141a26');bg.addColorStop(1,'#0c1018');g.fillStyle=bg;g.fillRect(0,0,W,H);
+  g.strokeStyle='#ffffff08';g.lineWidth=1;
+  for(let x=0;x<=COLS;x++){g.beginPath();g.moveTo(x*T+.5,0);g.lineTo(x*T+.5,H);g.stroke()}
+  for(let y=0;y<=ROWS;y++){g.beginPath();g.moveTo(0,y*T+.5);g.lineTo(W,y*T+.5);g.stroke()}
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+    const ch=grid[y][x],px=x*T,py=y*T;
+    if(ch==='#'){
+      g.fillStyle='#dfe6ee';g.fillRect(px,py,T,T);
+      g.fillStyle='#f6f9fc';g.fillRect(px+2,py+2,T-4,T-4);
+      g.fillStyle='#c4cfdb';g.fillRect(px,py+T-2,T,2);g.fillRect(px+T-2,py,2,T);
+      g.fillStyle='#e7edf3';g.fillRect(px+6,py+6,T-12,T-12);
+    }else if(ch==='X'){
+      g.fillStyle='#262d3a';g.fillRect(px,py,T,T);
+      g.fillStyle='#2e3646';g.fillRect(px+1,py+1,T-2,T-2);
+      g.fillStyle='#1b212c';g.fillRect(px,py+T-1,T,1);g.fillRect(px+T-1,py,1,T);
+      g.fillStyle='#3a4458';for(const [a,b] of [[5,5],[T-7,5],[5,T-7],[T-7,T-7]])g.fillRect(px+a,py+b,2,2);
+    }else if(ch==='G'){
+      g.fillStyle='#4fb8ff22';g.fillRect(px,py,T,T);
+      g.strokeStyle='#7fd0ff66';g.strokeRect(px+1.5,py+1.5,T-3,T-3);
+      g.strokeStyle='#bfe8ff55';g.beginPath();g.moveTo(px+6,py+T-8);g.lineTo(px+T-8,py+6);g.stroke();
+    }else if(ch==='E'){
+      const gr=g.createLinearGradient(0,py-T,0,py+T);gr.addColorStop(0,'#ffffff00');gr.addColorStop(1,'#ffffff30');
+      g.fillStyle=gr;g.fillRect(px+2,py-T+4,T-4,2*T-4);
+      g.strokeStyle='#ffffffaa';g.lineWidth=2;g.strokeRect(px+3,py-T+5,T-6,2*T-6);g.lineWidth=1;
+    }
+  }
+}
+function burst(x,y,col,n){for(let i=0;i<n;i++){const a=Math.random()*6.28,s=60+Math.random()*220;particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-60,life:.3+Math.random()*.5,col})}}
+function drawPortal(p,other){
+  const t=time-p.born,grow=Math.min(1,t*6),vert=p.nx!==0;
+  ctx.save();ctx.translate(p.fx+p.nx*3,p.fy+p.ny*3);if(!vert)ctx.rotate(Math.PI/2);
+  ctx.shadowColor=p.col;ctx.shadowBlur=18;
+  ctx.fillStyle=other?'#0a0f18':'#0a0f18aa';
+  ctx.beginPath();ctx.ellipse(0,0,6*grow,31*grow,0,0,7);ctx.fill();
+  ctx.lineWidth=3;ctx.strokeStyle=p.col;ctx.stroke();
+  if(other){ctx.shadowBlur=0;ctx.strokeStyle=p.col+'88';ctx.lineWidth=1.5;
+    for(let i=0;i<3;i++){const k=((time*1.4+i/3)%1);ctx.beginPath();ctx.ellipse(0,0,5*k*grow,29*k*grow,0,0,7);ctx.stroke()}}
+  ctx.restore();
+}
+function drawPlayer(b){
+  ctx.save();ctx.translate(b.x,b.y);
+  const walk=b.onGround&&Math.abs(b.vx)>20?Math.sin(time*18)*3:0;
+  ctx.fillStyle='#1d2430';ctx.fillRect(-7,8,5,6+walk);ctx.fillRect(2,8,5,6-walk);
+  ctx.fillStyle='#eef2f7';roundRect(-9,-8,18,18,5);ctx.fill();
+  ctx.fillStyle='#ff9f2e';ctx.fillRect(-9,4,18,3);
+  ctx.fillStyle='#eef2f7';ctx.beginPath();ctx.arc(0,-11,7,0,7);ctx.fill();
+  ctx.fillStyle='#132033';ctx.beginPath();ctx.ellipse(b.face*2.5,-11,4,3,0,0,7);ctx.fill();
+  const ang=Math.atan2(mouse.y-(b.y-4),mouse.x-b.x);
+  ctx.translate(0,-2);ctx.rotate(ang);
+  ctx.fillStyle='#c9d2de';roundRect(0,-3,16,6,2);ctx.fill();
+  ctx.fillStyle='#2a3240';ctx.fillRect(4,-4,6,8);
+  ctx.fillStyle=lastCol;ctx.shadowColor=lastCol;ctx.shadowBlur=10;ctx.fillRect(14,-2,4,4);
+  ctx.restore();
+}
+let lastCol='#29e3ff';
+function roundRect(x,y,w,h,r){ctx.beginPath();ctx.roundRect?ctx.roundRect(x,y,w,h,r):ctx.rect(x,y,w,h)}
+function drawCube(c){
+  ctx.save();ctx.translate(c.x,c.y);
+  ctx.fillStyle='#8792a3';roundRect(-11,-11,22,22,3);ctx.fill();
+  ctx.fillStyle='#b9c3d0';roundRect(-9,-9,18,18,2);ctx.fill();
+  ctx.fillStyle='#5d6878';ctx.fillRect(-11,-2,22,4);ctx.fillRect(-2,-11,4,22);
+  ctx.fillStyle='#ffd23f';ctx.shadowColor='#ffd23f';ctx.shadowBlur=8;ctx.beginPath();ctx.arc(0,0,4,0,7);ctx.fill();
+  ctx.restore();
+}
+function draw(){
+  ctx.save();
+  if(shake>0)ctx.translate((Math.random()-.5)*10*shake,(Math.random()-.5)*10*shake);
+  ctx.drawImage(staticLayer,0,0);
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+    const ch=grid[y][x],px=x*T,py=y*T;
+    if(ch==='^'){
+      const gr=ctx.createLinearGradient(0,py+8,0,py+T);gr.addColorStop(0,'#9dff6a');gr.addColorStop(1,'#1f7a2c');
+      ctx.fillStyle=gr;ctx.beginPath();ctx.moveTo(px,py+T);
+      for(let i=0;i<=8;i++){const xx=px+i*4;ctx.lineTo(xx,py+12+Math.sin(time*3+xx*.15)*2.5)}
+      ctx.lineTo(px+T,py+T);ctx.fill();
+      if(Math.random()<.004)particles.push({x:px+Math.random()*T,y:py+12,vx:0,vy:-40-Math.random()*40,life:.5,col:'#9dff6a'});
+    }else if(ch==='D'){
+      const shut=1-doorAnim;if(shut<=.01){ctx.strokeStyle='#ff6a3d33';ctx.strokeRect(px+10.5,py+.5,T-21,T-1);continue}
+      const w=(T-8)*shut;
+      ctx.fillStyle='#3a2a2a';ctx.fillRect(px+T/2-w/2,py,w,T);
+      ctx.fillStyle='#ff6a3d';for(let k=0;k<4;k++)ctx.fillRect(px+T/2-w/2,py+k*8+2,w,3);
+      ctx.fillStyle='#ff6a3d55';ctx.fillRect(px+T/2-w/2,py,2,T);ctx.fillRect(px+T/2+w/2-2,py,2,T);
+    }else if(ch==='E'){
+      ctx.fillStyle='#ffffff';ctx.globalAlpha=.5+Math.sin(time*3)*.25;
+      ctx.beginPath();ctx.moveTo(px+T/2,py-T+14);ctx.lineTo(px+T/2+7,py-T+24);ctx.lineTo(px+T/2-7,py-T+24);ctx.fill();ctx.globalAlpha=1;
+    }
+  }
+  for(const bt of buttons){
+    const px=bt.x*T,py=(bt.y+1)*T;
+    ctx.fillStyle='#2a3140';ctx.fillRect(px+1,py-5,T-2,5);
+    ctx.fillStyle=bt.on?'#5dff8a':'#ff4a5a';ctx.shadowColor=ctx.fillStyle;ctx.shadowBlur=bt.on?14:6;
+    ctx.fillRect(px+5,py-(bt.on?6:9),T-10,bt.on?2:4);ctx.shadowBlur=0;
+  }
+  // nişan
+  if(state==='play'){
+    const ox=player.x,oy=player.y-4,dx=mouse.x-ox,dy=mouse.y-oy,l=Math.hypot(dx,dy)||1;
+    aimHit=raycast(ox,oy,dx/l,dy/l);
+    if(aimHit){
+      const ok=!!tryPortal(aimHit,'a',false);
+      ctx.strokeStyle=ok?'#ffffff30':'#ff5a5a25';ctx.setLineDash([3,6]);ctx.beginPath();ctx.moveTo(ox,oy);ctx.lineTo(aimHit.x,aimHit.y);ctx.stroke();ctx.setLineDash([]);
+      ctx.fillStyle=ok?'#ffffff':'#ff5a5a';ctx.beginPath();ctx.arc(aimHit.x,aimHit.y,3,0,7);ctx.fill();
+    }
+  }
+  for(const s of shots){ctx.strokeStyle=s.col;ctx.globalAlpha=s.t/.15;ctx.lineWidth=2;ctx.shadowColor=s.col;ctx.shadowBlur=10;ctx.beginPath();ctx.moveTo(s.x0,s.y0);ctx.lineTo(s.x1,s.y1);ctx.stroke()}
+  ctx.globalAlpha=1;ctx.lineWidth=1;ctx.shadowBlur=0;
+  if(portals.a)drawPortal(portals.a,portals.b);
+  if(portals.b)drawPortal(portals.b,portals.a);
+  for(const c of cubes)drawCube(c);
+  if(state!=='title')drawPlayer(player);
+  for(const p of particles){ctx.globalAlpha=Math.min(1,p.life*2);ctx.fillStyle=p.col;ctx.fillRect(p.x-1.5,p.y-1.5,3,3)}
+  ctx.globalAlpha=1;
+  ctx.restore();
+  // üst bilgi
+  if(state!=='title'){
+    ctx.fillStyle='#05070cc0';ctx.fillRect(0,0,W,30);
+    ctx.font="700 14px 'Chakra Petch',sans-serif";ctx.fillStyle='#e8eef6';ctx.textBaseline='middle';
+    ctx.fillText(LEVELS[levelIdx].name,12,15);
+    ctx.font='13px Inter,sans-serif';ctx.fillStyle='#9aa6b8';
+    const hint=LEVELS[levelIdx].hint;ctx.fillText(hint.length>92?hint.slice(0,90)+'…':hint,150,15);
+    ctx.textAlign='right';ctx.fillText('ölüm '+deaths+'  ·  '+levelTime.toFixed(1)+' sn',W-118,15);ctx.textAlign='left';
+  }
+  if(flash>0){ctx.fillStyle='rgba(120,255,90,'+flash*.35+')';ctx.fillRect(0,0,W,H)}
+}
+
+/* ---------- döngü & girdi ---------- */
+let last=performance.now();
+function loop(now){
+  const dt=Math.min(.033,(now-last)/1000);last=now;
+  update(dt);draw();syncPad();requestAnimationFrame(loop);
+}
+let touch=matchMedia('(pointer:coarse)').matches,full=false,rot=false;
+document.body.classList.toggle('touch',touch);
+function fit(){
+  rot=touch&&full&&innerHeight>innerWidth;
+  document.body.classList.toggle('rot',rot);document.body.classList.toggle('full',full);
+  const vw=rot?innerHeight:innerWidth,vh=rot?innerWidth:innerHeight,wr=$('wrap');
+  wr.style.width=rot?vw+'px':'';wr.style.height=rot?vh+'px':'';
+  const s=Math.min(vw/W,vh/H)*(full?1:.96);
+  cv.style.width=W*s+'px';cv.style.height=H*s+'px';
+}
+addEventListener('resize',fit);fit();
+function aim(e){
+  const r=cv.getBoundingClientRect();
+  if(rot){mouse.x=(e.clientY-r.top)*W/r.height;mouse.y=(r.right-e.clientX)*H/r.width}
+  else{mouse.x=(e.clientX-r.left)*W/r.width;mouse.y=(e.clientY-r.top)*H/r.height}
+}
+cv.addEventListener('mousemove',aim);
+/* dokunma yalnızca nişan alır; ateş renkli tuşlarda */
+for(const t of ['touchstart','touchmove'])cv.addEventListener(t,e=>{e.preventDefault();if(e.targetTouches[0])aim(e.targetTouches[0])},{passive:false});
+addEventListener('touchstart',()=>{if(!touch){touch=true;document.body.classList.add('touch');fit()}},{passive:true,capture:true});
+
+/* ---------- tam ekran ---------- */
+const fsEl=()=>document.fullscreenElement||document.webkitFullscreenElement;
+async function setFull(on){
+  full=on;fit();
+  const d=document.documentElement;
+  try{
+    if(on){const f=d.requestFullscreen||d.webkitRequestFullscreen;if(f){await f.call(d);if(touch&&screen.orientation&&screen.orientation.lock)await screen.orientation.lock('landscape')}}
+    else if(fsEl())await (document.exitFullscreen||document.webkitExitFullscreen).call(document);
+  }catch(e){}
+  fit();
+}
+for(const t of ['fullscreenchange','webkitfullscreenchange'])document.addEventListener(t,()=>{full=!!fsEl();fit()});
+$('tF').addEventListener('click',e=>{e.currentTarget.blur();setFull(!full)});
+
+/* ---------- ekran tuşları ---------- */
+function hold(id,down,up){
+  const b=$(id);
+  b.addEventListener('touchstart',e=>e.preventDefault(),{passive:false});
+  b.addEventListener('pointerdown',e=>{e.preventDefault();if(state!=='play')return;b.classList.add('on');down()});
+  for(const t of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(t,()=>{b.classList.remove('on');up&&up()});
+}
+hold('pL',()=>{keys.KeyA=true},()=>{keys.KeyA=false});
+hold('pR',()=>{keys.KeyD=true},()=>{keys.KeyD=false});
+hold('pJ',()=>{jumpBuf=.12});
+hold('pE',()=>toggleCube());
+hold('pA',()=>{lastCol='#29e3ff';shoot('a')});
+hold('pB',()=>{lastCol='#ff4fd2';shoot('b')});
+$('tR').addEventListener('click',restart);
+$('tP').addEventListener('click',()=>{if(state!=='play')return;state='paused';showMsg('Duraklatıldı','','Devam',()=>{state='play'})});
+function syncPad(){
+  const hide=!(touch&&state==='play');
+  if($('pad').hidden===hide)return;
+  $('pad').hidden=$('tP').hidden=$('tR').hidden=hide;
+  if(hide){keys.KeyA=keys.KeyD=false;for(const b of document.querySelectorAll('.pb'))b.classList.remove('on')}
+}
+cv.addEventListener('mousedown',e=>{
+  if(state!=='play')return;e.preventDefault();
+  aim(e);
+  const w=e.button===2?'b':'a';lastCol=w==='a'?'#29e3ff':'#ff4fd2';shoot(w);
+});
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+addEventListener('keydown',e=>{
+  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
+  if(e.repeat){keys[e.code]=true;return}
+  keys[e.code]=true;
+  const k=(e.key||'').toLowerCase();
+  if((k==='r'||e.code==='KeyR')&&!e.metaKey&&!e.ctrlKey&&state!=='title'){restart();return}
+  if(state==='play'){
+    if(e.code==='Space'||e.code==='KeyW'||e.code==='ArrowUp')jumpBuf=.12;
+    if(k==='e'||e.code==='KeyE')toggleCube();
+    if(e.code==='KeyQ'){lastCol='#29e3ff';shoot('a')}
+    if(e.code==='KeyF'){lastCol='#ff4fd2';shoot('b')}
+    if(e.code==='Escape'){state='paused';showMsg('Duraklatıldı','Esc ile devam et.','Devam',()=>{state='play'})}
+  }else if(state==='paused'&&e.code==='Escape'){$('msg').hidden=true;state='play'}
+});
+addEventListener('keyup',e=>{keys[e.code]=false});
+addEventListener('blur',()=>{for(const k in keys)keys[k]=false});
+$('msgB').addEventListener('click',()=>{$('msg').hidden=true;const f=msgFn;msgFn=null;f&&f()});
+$('restart').addEventListener('click',restart);
+$('play').addEventListener('click',()=>{snd(400,800,.15,'triangle',.06);if(touch&&!full)setFull(true);start(Math.min(best,LEVELS.length-1))});
+$('lvls').innerHTML=LEVELS.map((L,i)=>`<button class="sm" data-i="${i}" ${i>best?'disabled':''} title="${L.name}">${i+1}</button>`).join('');
+$('lvls').addEventListener('click',e=>{const b=e.target.closest('button');if(b&&!b.disabled){if(touch&&!full)setFull(true);start(+b.dataset.i)}});
+if(best>0)$('play').textContent='Devam et · Oda '+(Math.min(best,LEVELS.length-1)+1);
+load(0);requestAnimationFrame(loop);
+window.__gecit={step:(n=1)=>{for(let i=0;i<n;i++)update(1/60)},get player(){return player},get portals(){return portals},get state(){return state},load,start,tryPortal,raycast,get cubes(){return cubes},get doorsOpen(){return doorsOpen},keys,mouse,toggleCube,shoot,get held(){return held},get levelIdx(){return levelIdx}};
+}
+</script>
+</body>
+</html>

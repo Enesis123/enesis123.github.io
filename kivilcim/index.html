@@ -1,0 +1,3108 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1"><style>:root{color-scheme:light}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#faf9f5;color:#141413}img{max-width:100%}</style></head><body>
+<title>Kıvılcım</title>
+<style>
+  html, body {
+    margin: 0; height: 100%; background: #070b16;
+    overflow: hidden; touch-action: none; overscroll-behavior: none;
+    font-family: system-ui, -apple-system, sans-serif;
+  }
+  #sahne { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; image-rendering: auto; box-shadow: 0 12px 60px rgba(0,0,0,0.6); border-radius: 6px; }
+</style>
+<div id="sahne"><canvas id="oyun"></canvas></div>
+<script>
+(function () {
+  const __mods = {};
+  const __cache = {};
+  function __req(id) {
+    if (__cache[id]) return __cache[id].exports;
+    const m = { exports: {} };
+    __cache[id] = m;
+    __mods[id](m.exports, __req, m);
+    return m.exports;
+  }
+
+__mods["oyun/main.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Oyunun giriş noktası — motoru kurar, tuşları bağlar, ilk sahneyi açar.
+// ==========================================================================
+
+const { Engine, TouchPad } = __req("motor/index.js");
+const { TitleScene } = __req("oyun/scenes.js");
+
+const engine = new Engine({
+  canvas: document.getElementById('oyun'),
+  width: 960,
+  height: 540,
+  background: '#0b1020',
+});
+
+engine.input
+  .bind('left',    ['ArrowLeft', 'KeyA'])
+  .bind('right',   ['ArrowRight', 'KeyD'])
+  .bind('down',    ['ArrowDown', 'KeyS'])
+  .bind('jump',    ['Space', 'ArrowUp', 'KeyW', 'KeyZ'])
+  .bind('pause',   ['Escape', 'KeyP'])
+  .bind('restart', ['KeyR'])
+  .bind('start',   ['Space', 'Enter', 'KeyZ']);
+
+engine.touchPad = new TouchPad(engine.input, engine.renderer);
+
+// Her yerde çalışan kısayollar
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyM') engine.audio.toggleMute();
+  if (e.code === 'F1' || e.code === 'Backquote') { engine.debug = !engine.debug; e.preventDefault(); }
+});
+
+engine.setScene(new TitleScene());
+engine.start();
+
+// Konsoldan kurcalamak isteyene
+window.oyun = engine;
+
+
+};
+
+__mods["motor/index.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Kıvılcım — küçük 2B oyun motoru.
+//  Tek giriş noktası: oyun kodu sadece buradan import eder.
+// ==========================================================================
+
+const { Engine } = __req("motor/engine.js");
+const { Scene } = __req("motor/scene.js");
+const { Entity } = __req("motor/entity.js");
+const { Body, stepBody, SpatialHash } = __req("motor/physics.js");
+const { Tilemap } = __req("motor/tilemap.js");
+const { Camera } = __req("motor/camera.js");
+const { Renderer } = __req("motor/renderer.js");
+const { Input } = __req("motor/input.js");
+const { AudioSystem } = __req("motor/audio.js");
+const { Particles } = __req("motor/particles.js");
+const { TouchPad } = __req("motor/ui.js");
+const { makeTexture, loadImage, roundRect } = __req("motor/texture.js");
+const { TAU, DEG, clamp, lerp, damp, approach, sign, rand, randInt, pick, chance, distance, overlaps, pointIn, makeRng, Vec2 } = __req("motor/math.js");
+
+
+
+  exports.Engine = Engine;
+  exports.Scene = Scene;
+  exports.Entity = Entity;
+  exports.Body = Body;
+  exports.stepBody = stepBody;
+  exports.SpatialHash = SpatialHash;
+  exports.Tilemap = Tilemap;
+  exports.Camera = Camera;
+  exports.Renderer = Renderer;
+  exports.Input = Input;
+  exports.AudioSystem = AudioSystem;
+  exports.Particles = Particles;
+  exports.TouchPad = TouchPad;
+  exports.makeTexture = makeTexture;
+  exports.loadImage = loadImage;
+  exports.roundRect = roundRect;
+  exports.TAU = TAU;
+  exports.DEG = DEG;
+  exports.clamp = clamp;
+  exports.lerp = lerp;
+  exports.damp = damp;
+  exports.approach = approach;
+  exports.sign = sign;
+  exports.rand = rand;
+  exports.randInt = randInt;
+  exports.pick = pick;
+  exports.chance = chance;
+  exports.distance = distance;
+  exports.overlaps = overlaps;
+  exports.pointIn = pointIn;
+  exports.makeRng = makeRng;
+  exports.Vec2 = Vec2;
+};
+
+__mods["motor/engine.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Motor — her şeyi bir arada tutan ana döngü.
+//
+//  SABİT ADIMLI fizik + ARA DEĞERLİ çizim kullanıyor:
+//  fizik her zaman 1/60 sn'lik adımlarla ilerler (60 Hz ekranda da, 144 Hz'de
+//  de, kare düşse de aynı davranır), çizim ise iki adım arasını doldurur.
+//  Basit "dt ile çarp" yaklaşımının aksine bu, oyunun makineye göre
+//  hızlanıp yavaşlamasını tamamen ortadan kaldırır.
+// ==========================================================================
+
+const { Renderer } = __req("motor/renderer.js");
+const { Input } = __req("motor/input.js");
+const { AudioSystem } = __req("motor/audio.js");
+const { Camera } = __req("motor/camera.js");
+
+class Engine {
+  constructor(opts = {}) {
+    this.canvas = opts.canvas;
+    this.renderer = new Renderer(this.canvas, opts.width || 960, opts.height || 540, {
+      smoothing: opts.smoothing !== false,
+    });
+    this.input = new Input(this.renderer);
+    this.audio = new AudioSystem();
+    this.touchPad = null;
+
+    this.fixedStep = opts.fixedStep || 1 / 60;
+    this.maxFrameTime = opts.maxFrameTime || 0.25;
+    this.maxStepsPerFrame = 5;
+    this.background = opts.background || '#000';
+
+    this.scenes = [];
+    this.running = false;
+    this.debug = false;
+    this.time = { dt: 0, elapsed: 0, frame: 0, fps: 60, steps: 0 };
+
+    this._acc = 0;
+    this._last = 0;
+    this._fpsAcc = 0;
+    this._fpsFrames = 0;
+    this._loop = this._loop.bind(this);
+
+    // Tarayıcılar ses için kullanıcı hareketi bekliyor
+    const unlock = () => this.audio.unlock();
+    window.addEventListener('keydown', unlock, { once: true });
+    window.addEventListener('pointerdown', unlock, { once: true });
+  }
+
+  get scene() { return this.scenes[this.scenes.length - 1] || null; }
+
+  // ---- sahne yığını -----------------------------------------------------
+
+  setScene(scene) {
+    while (this.scenes.length) this.scenes.pop().onExit();
+    this.push(scene);
+  }
+
+  push(scene) {
+    scene.engine = this;
+    if (!scene.camera) scene.camera = new Camera(this.renderer.width, this.renderer.height);
+    this.scenes.push(scene);
+    scene.onEnter();
+    return scene;
+  }
+
+  pop() {
+    const s = this.scenes.pop();
+    if (s) s.onExit();
+    return s;
+  }
+
+  // ---- döngü ------------------------------------------------------------
+
+  start() {
+    if (this.running) return;
+    this.running = true;
+    this._last = performance.now() / 1000;
+    requestAnimationFrame(this._loop);
+  }
+
+  stop() { this.running = false; }
+
+  _loop(ts) {
+    if (!this.running) return;
+    requestAnimationFrame(this._loop);
+
+    const now = ts / 1000;
+    let dt = now - this._last;
+    this._last = now;
+    // Sekme arka planda kaldıysa dt kocaman gelir; oyunu ışınlamasın
+    if (dt > this.maxFrameTime) dt = this.maxFrameTime;
+    if (dt < 0) dt = 0;
+
+    this.time.dt = dt;
+    this.time.elapsed += dt;
+    this.time.frame++;
+
+    this._fpsAcc += dt;
+    this._fpsFrames++;
+    if (this._fpsAcc >= 0.25) {
+      this.time.fps = Math.round(this._fpsFrames / this._fpsAcc);
+      this._fpsAcc = 0;
+      this._fpsFrames = 0;
+    }
+
+    if (this.touchPad) this.touchPad.update();
+
+    const active = this._activeScenes();
+
+    // 1) Kare başı mantık — girdi burada okunur
+    for (const s of active) s.update(dt);
+
+    // 2) Sabit adımlı fizik
+    this._acc += dt;
+    let steps = 0;
+    while (this._acc >= this.fixedStep && steps < this.maxStepsPerFrame) {
+      for (const s of active) s.fixedUpdate(this.fixedStep);
+      this._acc -= this.fixedStep;
+      steps++;
+    }
+    // Yetişemiyorsak birikimi at, yoksa "ölüm sarmalı"na girer
+    if (steps >= this.maxStepsPerFrame) this._acc = 0;
+    this.time.steps = steps;
+
+    // 3) Fizik sonrası — kamera, parçacık
+    for (const s of active) s.lateUpdate(dt);
+
+    this.input.endFrame();
+
+    // 4) Çizim
+    const alpha = this._acc / this.fixedStep;
+    const r = this.renderer;
+    r.begin();
+    r.clear(this.background);
+
+    let from = 0;
+    for (let i = this.scenes.length - 1; i >= 0; i--) {
+      if (!this.scenes[i].renderBelow) { from = i; break; }
+    }
+    for (let i = from; i < this.scenes.length; i++) {
+      this.scenes[i].render(r, i === this.scenes.length - 1 ? alpha : 1);
+    }
+
+    if (this.touchPad) this.touchPad.render(r);
+    if (this.debug) this._renderDebug(r);
+  }
+
+  /** Üstteki sahne + "altımdakiler de güncellensin" diyen sahneler. */
+  _activeScenes() {
+    const top = this.scene;
+    if (!top) return [];
+    if (!top.updateBelow) return [top];
+    const list = [];
+    for (let i = 0; i < this.scenes.length; i++) list.push(this.scenes[i]);
+    return list;
+  }
+
+  _renderDebug(r) {
+    const s = this.scene;
+    const lines = [
+      `${this.time.fps} FPS   adım:${this.time.steps}`,
+      `varlık: ${s ? s.entities.length : 0}   parçacık: ${s ? s.particles.active : 0}`,
+      `sahne: ${s ? s.constructor.name : '-'}   yığın:${this.scenes.length}`,
+    ];
+    r.rect(6, 6, 210, 12 + lines.length * 16, '#000', { alpha: 0.6, radius: 6 });
+    lines.forEach((t, i) => r.text(t, 14, 12 + i * 16, { size: 12, color: '#7CFFB2' }));
+  }
+}
+
+  exports.Engine = Engine;
+};
+
+__mods["motor/renderer.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Çizim katmanı.
+//
+//  Oyun her zaman SABİT bir mantıksal çözünürlükte (örn. 960x540) çizer;
+//  bu katman onu ekrana sığdırır (letterbox) ve retina için ölçekler.
+//  Böylece oyun kodu ekran boyutunu hiç düşünmez.
+// ==========================================================================
+
+class Renderer {
+  constructor(canvas, width, height, opts = {}) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d', { alpha: false });
+    this.width = width;     // mantıksal genişlik (oyun birimi)
+    this.height = height;
+    this.smoothing = opts.smoothing !== false;
+    this.maxDpr = opts.maxDpr || 2;
+    this.scale = 1;
+
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+    window.addEventListener('orientationchange', () => setTimeout(() => this.resize(), 100));
+  }
+
+  resize() {
+    const host = this.canvas.parentElement || document.body;
+    const availW = host.clientWidth || window.innerWidth;
+    const availH = host.clientHeight || window.innerHeight;
+
+    const s = Math.min(availW / this.width, availH / this.height);
+    const cssW = Math.max(1, Math.floor(this.width * s));
+    const cssH = Math.max(1, Math.floor(this.height * s));
+    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
+
+    this.canvas.style.width = cssW + 'px';
+    this.canvas.style.height = cssH + 'px';
+    this.canvas.width = Math.floor(cssW * dpr);
+    this.canvas.height = Math.floor(cssH * dpr);
+    this.scale = s;
+    this.ctx.imageSmoothingEnabled = this.smoothing;
+  }
+
+  /** Ekran (tarayıcı) koordinatını oyun birimine çevirir — fare/dokunuş için. */
+  toGame(clientX, clientY) {
+    const r = this.canvas.getBoundingClientRect();
+    return {
+      x: ((clientX - r.left) / r.width) * this.width,
+      y: ((clientY - r.top) / r.height) * this.height,
+    };
+  }
+
+  /** Her karenin başında: dönüşümü sıfırla, oyun birimine ölçekle. */
+  begin() {
+    const k = this.canvas.width / this.width;
+    this.ctx.setTransform(k, 0, 0, k, 0, 0);
+    this.ctx.imageSmoothingEnabled = this.smoothing;
+    this.ctx.globalAlpha = 1;
+  }
+
+  clear(color = '#000') {
+    const ctx = this.ctx;
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, this.width, this.height);
+  }
+
+  /**
+   * Kamera dönüşümünü uygular. parallax < 1 olan katmanlar daha yavaş kayar
+   * (uzaktaki tepeler gibi), 0 verirsen ekrana çivilenir.
+   */
+  beginWorld(camera, parallax = 1) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(this.width / 2, this.height / 2);
+    ctx.scale(camera.zoom, camera.zoom);
+    ctx.translate(
+      -(camera.x * parallax + camera.shakeX),
+      -(camera.y * parallax + camera.shakeY)
+    );
+  }
+
+  endWorld() { this.ctx.restore(); }
+
+  // ---- ilkel çizimler ---------------------------------------------------
+
+  rect(x, y, w, h, color, opts = {}) {
+    const ctx = this.ctx;
+    ctx.save();
+    if (opts.alpha !== undefined) ctx.globalAlpha = opts.alpha;
+    if (opts.radius) {
+      ctx.beginPath();
+      this._roundPath(x, y, w, h, opts.radius);
+      if (color) { ctx.fillStyle = color; ctx.fill(); }
+      if (opts.stroke) { ctx.strokeStyle = opts.stroke; ctx.lineWidth = opts.lineWidth || 1; ctx.stroke(); }
+    } else {
+      if (color) { ctx.fillStyle = color; ctx.fillRect(x, y, w, h); }
+      if (opts.stroke) {
+        ctx.strokeStyle = opts.stroke;
+        ctx.lineWidth = opts.lineWidth || 1;
+        ctx.strokeRect(x, y, w, h);
+      }
+    }
+    ctx.restore();
+  }
+
+  _roundPath(x, y, w, h, r) {
+    const ctx = this.ctx;
+    r = Math.min(r, w / 2, h / 2);
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  circle(x, y, radius, color, opts = {}) {
+    const ctx = this.ctx;
+    ctx.save();
+    if (opts.alpha !== undefined) ctx.globalAlpha = opts.alpha;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    if (color) { ctx.fillStyle = color; ctx.fill(); }
+    if (opts.stroke) { ctx.strokeStyle = opts.stroke; ctx.lineWidth = opts.lineWidth || 1; ctx.stroke(); }
+    ctx.restore();
+  }
+
+  line(x1, y1, x2, y2, color, width = 1, opts = {}) {
+    const ctx = this.ctx;
+    ctx.save();
+    if (opts.alpha !== undefined) ctx.globalAlpha = opts.alpha;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = opts.cap || 'butt';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  poly(points, color, opts = {}) {
+    const ctx = this.ctx;
+    ctx.save();
+    if (opts.alpha !== undefined) ctx.globalAlpha = opts.alpha;
+    ctx.beginPath();
+    ctx.moveTo(points[0][0], points[0][1]);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i][0], points[i][1]);
+    ctx.closePath();
+    if (color) { ctx.fillStyle = color; ctx.fill(); }
+    if (opts.stroke) { ctx.strokeStyle = opts.stroke; ctx.lineWidth = opts.lineWidth || 1; ctx.stroke(); }
+    ctx.restore();
+  }
+
+  /**
+   * Doku çizer. Doku = <canvas> ya da <img>.
+   * anchor: 0 = sol üst, 0.5 = merkez.
+   */
+  sprite(tex, x, y, opts = {}) {
+    if (!tex) return;
+    const ctx = this.ctx;
+    const w = opts.w ?? tex.width;
+    const h = opts.h ?? tex.height;
+    const ax = opts.anchorX ?? 0;
+    const ay = opts.anchorY ?? 0;
+
+    ctx.save();
+    if (opts.alpha !== undefined) ctx.globalAlpha = opts.alpha;
+    ctx.translate(x, y);
+    if (opts.rotation) ctx.rotate(opts.rotation);
+    if (opts.scaleX !== undefined || opts.scaleY !== undefined || opts.flipX) {
+      const sx = (opts.scaleX ?? 1) * (opts.flipX ? -1 : 1);
+      ctx.scale(sx, opts.scaleY ?? 1);
+    }
+    ctx.drawImage(tex, -w * ax, -h * ay, w, h);
+    ctx.restore();
+  }
+
+  text(str, x, y, opts = {}) {
+    const ctx = this.ctx;
+    const size = opts.size || 16;
+    ctx.save();
+    if (opts.alpha !== undefined) ctx.globalAlpha = opts.alpha;
+    ctx.font = `${opts.weight || 700} ${size}px ${opts.font || 'system-ui, -apple-system, Segoe UI, sans-serif'}`;
+    ctx.textAlign = opts.align || 'left';
+    ctx.textBaseline = opts.baseline || 'top';
+    if (opts.shadow) {
+      ctx.fillStyle = opts.shadow;
+      const d = opts.shadowOffset ?? 2;
+      ctx.fillText(str, x + d, y + d);
+    }
+    if (opts.stroke) {
+      ctx.lineWidth = opts.lineWidth || 4;
+      ctx.strokeStyle = opts.stroke;
+      ctx.lineJoin = 'round';
+      ctx.strokeText(str, x, y);
+    }
+    ctx.fillStyle = opts.color || '#fff';
+    ctx.fillText(str, x, y);
+    ctx.restore();
+  }
+
+  measureText(str, opts = {}) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.font = `${opts.weight || 700} ${opts.size || 16}px ${opts.font || 'system-ui, sans-serif'}`;
+    const w = ctx.measureText(str).width;
+    ctx.restore();
+    return w;
+  }
+
+  /** Dikey renk geçişi — gökyüzü gibi zeminler için. */
+  gradient(x, y, w, h, stops) {
+    const ctx = this.ctx;
+    const g = ctx.createLinearGradient(x, y, x, y + h);
+    for (const [pos, color] of stops) g.addColorStop(pos, color);
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, w, h);
+  }
+}
+
+  exports.Renderer = Renderer;
+};
+
+__mods["motor/input.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Girdi — klavye, fare, dokunmatik. Hepsi "eylem" (action) adları üzerinden.
+//
+//  Oyun kodu "ArrowLeft basılı mı" diye sormaz, "sol eylemi aktif mi" diye
+//  sorar. Böylece tuş atamak, dokunmatik pad eklemek tek satırlık iş olur.
+// ==========================================================================
+
+class Input {
+  constructor(renderer) {
+    this.renderer = renderer;
+
+    this._down = new Set();       // şu an basılı tuş kodları
+    this._pressed = new Set();    // bu karede basıldı
+    this._released = new Set();   // bu karede bırakıldı
+
+    this._virtual = new Set();    // dokunmatik pad'in bastırdığı eylemler
+    this._prevVirtual = new Set();
+
+    this.actions = new Map();     // eylem adı -> [tuş kodları]
+    this.pointers = new Map();    // aktif dokunuşlar/fare (oyun birimlerinde)
+    this.mouse = { x: 0, y: 0, down: false, pressed: false, released: false };
+
+    this.anyPressed = false;      // "başlamak için bir tuşa bas" için
+    this.touchUsed = false;       // ilk dokunuşta true olur -> pad görünür
+
+    this._bindEvents();
+  }
+
+  // ---- kurulum ----------------------------------------------------------
+
+  /** bind('jump', ['Space', 'ArrowUp', 'KeyW']) */
+  bind(action, keys) { this.actions.set(action, keys); return this; }
+
+  // ---- sorgular ---------------------------------------------------------
+
+  keyDown(code) { return this._down.has(code); }
+  keyPressed(code) { return this._pressed.has(code); }
+
+  /** Eylem şu an basılı mı? */
+  held(action) {
+    if (this._virtual.has(action)) return true;
+    const keys = this.actions.get(action);
+    if (!keys) return false;
+    for (const k of keys) if (this._down.has(k)) return true;
+    return false;
+  }
+
+  /** Eylem TAM BU KAREDE basıldı mı? (zıplama gibi tek seferlik işler) */
+  pressed(action) {
+    if (this._virtual.has(action) && !this._prevVirtual.has(action)) return true;
+    const keys = this.actions.get(action);
+    if (!keys) return false;
+    for (const k of keys) if (this._pressed.has(k)) return true;
+    return false;
+  }
+
+  released(action) {
+    if (!this._virtual.has(action) && this._prevVirtual.has(action)) return true;
+    const keys = this.actions.get(action);
+    if (!keys) return false;
+    for (const k of keys) if (this._released.has(k)) return true;
+    return false;
+  }
+
+  /** -1, 0 veya +1 — yatay/dikey hareket için. */
+  axis(negAction, posAction) {
+    return (this.held(posAction) ? 1 : 0) - (this.held(negAction) ? 1 : 0);
+  }
+
+  /** Dokunmatik pad buradan eylem bastırıyor. */
+  setVirtual(action, on) {
+    if (on) this._virtual.add(action); else this._virtual.delete(action);
+  }
+
+  /** Her karenin SONUNDA çağrılır; tek karelik durumları temizler. */
+  endFrame() {
+    this._pressed.clear();
+    this._released.clear();
+    this.mouse.pressed = false;
+    this.mouse.released = false;
+    this.anyPressed = false;
+    this._prevVirtual = new Set(this._virtual);
+  }
+
+  // ---- olaylar ----------------------------------------------------------
+
+  _bindEvents() {
+    const swallow = new Set([
+      'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab',
+    ]);
+
+    window.addEventListener('keydown', (e) => {
+      if (e.repeat) return;                       // tuş tekrarı basış sayılmaz
+      this._down.add(e.code);
+      this._pressed.add(e.code);
+      this.anyPressed = true;
+      if (swallow.has(e.code)) e.preventDefault(); // sayfa kaymasın
+    });
+
+    window.addEventListener('keyup', (e) => {
+      this._down.delete(e.code);
+      this._released.add(e.code);
+    });
+
+    // Sekme değişince tuşlar "basılı kalmasın"
+    window.addEventListener('blur', () => { this._down.clear(); this._virtual.clear(); });
+
+    const canvas = this.renderer.canvas;
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    const toGame = (e) => this.renderer.toGame(e.clientX, e.clientY);
+
+    canvas.addEventListener('pointerdown', (e) => {
+      const p = toGame(e);
+      this.pointers.set(e.pointerId, { x: p.x, y: p.y, startX: p.x, startY: p.y });
+      if (e.pointerType === 'touch') this.touchUsed = true;
+      this.mouse.x = p.x; this.mouse.y = p.y;
+      this.mouse.down = true; this.mouse.pressed = true;
+      this.anyPressed = true;
+      canvas.setPointerCapture?.(e.pointerId);
+      e.preventDefault();
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      const p = toGame(e);
+      const rec = this.pointers.get(e.pointerId);
+      if (rec) { rec.x = p.x; rec.y = p.y; }
+      this.mouse.x = p.x; this.mouse.y = p.y;
+    });
+
+    const up = (e) => {
+      this.pointers.delete(e.pointerId);
+      if (this.pointers.size === 0) {
+        this.mouse.down = false;
+        this.mouse.released = true;
+      }
+    };
+    canvas.addEventListener('pointerup', up);
+    canvas.addEventListener('pointercancel', up);
+  }
+}
+
+  exports.Input = Input;
+};
+
+__mods["motor/audio.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Ses — tamamen sentez. Tek bir ses dosyası yok.
+//
+//  Tarayıcılar kullanıcı dokunmadan ses açtırmıyor; bu yüzden ilk tuş/dokunuşta
+//  unlock() çağrılır (motor bunu kendisi yapıyor).
+// ==========================================================================
+
+class AudioSystem {
+  constructor() {
+    this.ctx = null;
+    this.master = null;
+    this.sfxGain = null;
+    this.musicGain = null;
+    this.volume = 0.5;
+    this.muted = false;
+    this.musicOn = true;
+    this._musicTimer = null;
+    this._step = 0;
+    this._nextNoteTime = 0;
+  }
+
+  unlock() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+      return;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    this.ctx = new AC();
+    this.master = this.ctx.createGain();
+    this.master.gain.value = this.muted ? 0 : this.volume;
+    this.master.connect(this.ctx.destination);
+
+    this.sfxGain = this.ctx.createGain();
+    this.sfxGain.gain.value = 1;
+    this.sfxGain.connect(this.master);
+
+    this.musicGain = this.ctx.createGain();
+    this.musicGain.gain.value = 0.30;
+    this.musicGain.connect(this.master);
+  }
+
+  setMuted(muted) {
+    this.muted = muted;
+    if (this.master) this.master.gain.value = muted ? 0 : this.volume;
+  }
+
+  toggleMute() { this.setMuted(!this.muted); return this.muted; }
+
+  // ---- temel sesler -----------------------------------------------------
+
+  /** Tek osilatör: freq'ten to'ya kayan bir nota. */
+  tone(o = {}) {
+    if (!this.ctx) return;
+    const {
+      freq = 440, to = null, dur = 0.15, type = 'square',
+      vol = 0.5, attack = 0.005, delay = 0, dest = this.sfxGain,
+    } = o;
+    const t0 = this.ctx.currentTime + delay;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t0);
+    if (to !== null) osc.frequency.exponentialRampToValueAtTime(Math.max(1, to), t0 + dur);
+
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, vol), t0 + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+    osc.connect(gain).connect(dest);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.02);
+  }
+
+  /** Gürültü — toprak/çarpma/patlama sesleri için. */
+  noise(o = {}) {
+    if (!this.ctx) return;
+    const { dur = 0.2, vol = 0.3, freq = 1200, q = 1, delay = 0, type = 'lowpass' } = o;
+    const t0 = this.ctx.currentTime + delay;
+    const frames = Math.max(1, Math.floor(this.ctx.sampleRate * dur));
+    const buffer = this.ctx.createBuffer(1, frames, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < frames; i++) data[i] = Math.random() * 2 - 1;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.value = freq;
+    filter.Q.value = q;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(vol, t0);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+    src.connect(filter).connect(gain).connect(this.sfxGain);
+    src.start(t0);
+    src.stop(t0 + dur);
+  }
+
+  // ---- hazır efektler ---------------------------------------------------
+
+  play(name) {
+    if (!this.ctx || this.muted) return;
+    switch (name) {
+      case 'jump':
+        this.tone({ freq: 340, to: 700, dur: 0.13, type: 'square', vol: 0.22 });
+        break;
+      case 'doubleJump':
+        this.tone({ freq: 520, to: 980, dur: 0.14, type: 'triangle', vol: 0.22 });
+        break;
+      case 'land':
+        this.noise({ dur: 0.09, vol: 0.16, freq: 420 });
+        break;
+      case 'coin':
+        this.tone({ freq: 988, dur: 0.07, type: 'square', vol: 0.16 });
+        this.tone({ freq: 1319, dur: 0.13, type: 'square', vol: 0.16, delay: 0.06 });
+        break;
+      case 'stomp':
+        this.noise({ dur: 0.14, vol: 0.3, freq: 900 });
+        this.tone({ freq: 260, to: 90, dur: 0.16, type: 'square', vol: 0.2 });
+        break;
+      case 'hurt':
+        this.tone({ freq: 300, to: 80, dur: 0.32, type: 'sawtooth', vol: 0.24 });
+        break;
+      case 'die':
+        this.tone({ freq: 420, to: 60, dur: 0.7, type: 'sawtooth', vol: 0.26 });
+        this.noise({ dur: 0.4, vol: 0.14, freq: 600, delay: 0.05 });
+        break;
+      case 'win': {
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        notes.forEach((f, i) => this.tone({
+          freq: f, dur: 0.28, type: 'triangle', vol: 0.24, delay: i * 0.11,
+        }));
+        break;
+      }
+      case 'blip':
+        this.tone({ freq: 700, dur: 0.05, type: 'square', vol: 0.14 });
+        break;
+      case 'select':
+        this.tone({ freq: 500, to: 900, dur: 0.1, type: 'square', vol: 0.18 });
+        break;
+      case 'checkpoint':
+        this.tone({ freq: 659, dur: 0.1, type: 'triangle', vol: 0.2 });
+        this.tone({ freq: 880, dur: 0.2, type: 'triangle', vol: 0.2, delay: 0.09 });
+        break;
+      default:
+        break;
+    }
+  }
+
+  // ---- müzik ------------------------------------------------------------
+  //  16'lık adımlarla ilerleyen küçük bir döngü. İleriye bakarak (lookahead)
+  //  zamanlanıyor, yoksa setInterval'in sapması ritmi bozardı.
+
+  startMusic() {
+    if (!this.ctx || this._musicTimer || !this.musicOn) return;
+    this._step = 0;
+    this._nextNoteTime = this.ctx.currentTime + 0.1;
+    this._musicTimer = setInterval(() => this._scheduleMusic(), 25);
+  }
+
+  stopMusic() {
+    if (this._musicTimer) { clearInterval(this._musicTimer); this._musicTimer = null; }
+  }
+
+  toggleMusic() {
+    this.musicOn = !this.musicOn;
+    if (this.musicOn) this.startMusic(); else this.stopMusic();
+    return this.musicOn;
+  }
+
+  _scheduleMusic() {
+    if (!this.ctx) return;
+    const stepDur = 0.125;                       // 16'lık ~ 120 bpm
+    // Pentatonik arpej — yanlış nota çıkmaz, hep kulağa hoş gelir
+    const arp = [440, 523.25, 659.25, 783.99, 880, 783.99, 659.25, 523.25];
+    const bass = [110, 110, 82.41, 98];          // bar başına bir kök nota
+
+    while (this._nextNoteTime < this.ctx.currentTime + 0.2) {
+      const t = this._nextNoteTime - this.ctx.currentTime;
+      const step = this._step % 32;
+
+      if (step % 4 === 0) {
+        this.tone({
+          freq: bass[(step / 8) | 0], dur: 0.34, type: 'triangle',
+          vol: 0.20, delay: t, dest: this.musicGain,
+        });
+      }
+      if (step % 2 === 0) {
+        this.tone({
+          freq: arp[(step / 2) % arp.length] * 2, dur: 0.1, type: 'square',
+          vol: 0.05, delay: t, dest: this.musicGain,
+        });
+      }
+      this._nextNoteTime += stepDur;
+      this._step++;
+    }
+  }
+}
+
+  exports.AudioSystem = AudioSystem;
+};
+
+__mods["motor/camera.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Kamera — takip, ölü bölge (deadzone), ileri bakış, sınır, sarsıntı.
+// ==========================================================================
+
+const { clamp, damp, rand } = __req("motor/math.js");
+
+class Camera {
+  constructor(viewWidth, viewHeight) {
+    this.x = 0; this.y = 0;          // dünya koordinatında MERKEZ
+    this.viewWidth = viewWidth;
+    this.viewHeight = viewHeight;
+    this.zoom = 1;
+
+    this.target = null;
+    this.deadzoneX = 40;             // hedef bu kutunun içindeyken kamera durur
+    this.deadzoneY = 24;
+    this.lookahead = 0;              // hıza göre ileriyi göster
+    this.smooth = 9;                 // büyük = daha sıkı takip
+    this.bounds = null;              // {x, y, w, h} — dünyanın dışını gösterme
+
+    this.trauma = 0;                 // 0..1 sarsıntı miktarı
+    this.traumaDecay = 1.6;
+    this.shakeX = 0; this.shakeY = 0;
+    this._lookX = 0;
+  }
+
+  follow(entity, opts = {}) {
+    this.target = entity;
+    Object.assign(this, opts);
+    return this;
+  }
+
+  /** Hedefe anında yapış (sahne başlangıcında kaymasın diye). */
+  snap() {
+    if (!this.target) return;
+    this.x = this.target.cx;
+    this.y = this.target.cy;
+    this._clamp();
+  }
+
+  /** Sarsıntı ekler. Küçük darbe 0.2, ölüm 0.6 gibi. */
+  shake(amount) { this.trauma = clamp(this.trauma + amount, 0, 1); }
+
+  update(dt) {
+    if (this.target) {
+      const t = this.target;
+
+      // İleri bakış: karakter hangi yöne gidiyorsa o taraf biraz daha görünsün
+      const desiredLook = this.lookahead ? clamp(t.vx / 260, -1, 1) * this.lookahead : 0;
+      this._lookX = damp(this._lookX, desiredLook, 3, dt);
+
+      const goalX = t.cx + this._lookX;
+      const goalY = t.cy;
+
+      // Ölü bölge: hedef kutunun içindeyse kamerayı hiç oynatma
+      const dx = goalX - this.x;
+      const dy = goalY - this.y;
+      let targetX = this.x, targetY = this.y;
+      if (dx > this.deadzoneX) targetX = goalX - this.deadzoneX;
+      else if (dx < -this.deadzoneX) targetX = goalX + this.deadzoneX;
+      if (dy > this.deadzoneY) targetY = goalY - this.deadzoneY;
+      else if (dy < -this.deadzoneY) targetY = goalY + this.deadzoneY;
+
+      this.x = damp(this.x, targetX, this.smooth, dt);
+      this.y = damp(this.y, targetY, this.smooth, dt);
+    }
+
+    this._clamp();
+
+    // Sarsıntı: trauma^2 kullanmak küçük darbeleri yumuşak, büyükleri sert yapar
+    if (this.trauma > 0) {
+      const amount = this.trauma * this.trauma;
+      this.shakeX = rand(-1, 1) * 14 * amount;
+      this.shakeY = rand(-1, 1) * 14 * amount;
+      this.trauma = Math.max(0, this.trauma - this.traumaDecay * dt);
+    } else {
+      this.shakeX = this.shakeY = 0;
+    }
+  }
+
+  _clamp() {
+    if (!this.bounds) return;
+    const halfW = this.viewWidth / (2 * this.zoom);
+    const halfH = this.viewHeight / (2 * this.zoom);
+    const b = this.bounds;
+    // Dünya görüntüden darsa ortala
+    this.x = b.w <= halfW * 2 ? b.x + b.w / 2 : clamp(this.x, b.x + halfW, b.x + b.w - halfW);
+    this.y = b.h <= halfH * 2 ? b.y + b.h / 2 : clamp(this.y, b.y + halfH, b.y + b.h - halfH);
+  }
+
+  /** Görünen dünya dikdörtgeni — çizimde ekran dışını elemek için. */
+  viewRect(margin = 0) {
+    const halfW = this.viewWidth / (2 * this.zoom);
+    const halfH = this.viewHeight / (2 * this.zoom);
+    return {
+      x: this.x - halfW - margin,
+      y: this.y - halfH - margin,
+      w: halfW * 2 + margin * 2,
+      h: halfH * 2 + margin * 2,
+    };
+  }
+
+  screenToWorld(sx, sy) {
+    return {
+      x: (sx - this.viewWidth / 2) / this.zoom + this.x,
+      y: (sy - this.viewHeight / 2) / this.zoom + this.y,
+    };
+  }
+
+  worldToScreen(wx, wy) {
+    return {
+      x: (wx - this.x) * this.zoom + this.viewWidth / 2,
+      y: (wy - this.y) * this.zoom + this.viewHeight / 2,
+    };
+  }
+}
+
+  exports.Camera = Camera;
+};
+
+__mods["motor/math.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Matematik — motorun her katmanı buradan besleniyor.
+// ==========================================================================
+
+const TAU = Math.PI * 2;
+const DEG = Math.PI / 180;
+
+function clamp(v, min, max) { return v < min ? min : v > max ? max : v; }
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+/**
+ * Kare hızından BAĞIMSIZ yumuşatma.
+ * lerp(a, b, 0.1) 60fps ile 144fps'te farklı hissettirir; bu dt'yi hesaba
+ * kattığı için her makinede aynı sonucu verir. Kamera takibi bunu kullanıyor.
+ */
+function damp(a, b, lambda, dt) { return lerp(a, b, 1 - Math.exp(-lambda * dt)); }
+
+/** value'yu target'a en fazla step kadar yaklaştırır (hızlanma/yavaşlama için). */
+function approach(value, target, step) {
+  return value < target ? Math.min(value + step, target) : Math.max(value - step, target);
+}
+
+function sign(v) { return v < 0 ? -1 : v > 0 ? 1 : 0; }
+function rand(min = 0, max = 1) { return min + Math.random() * (max - min); }
+function randInt(min, max) { return Math.floor(min + Math.random() * (max - min + 1)); }
+function pick(list) { return list[(Math.random() * list.length) | 0]; }
+function chance(p) { return Math.random() < p; }
+function distance(x1, y1, x2, y2) { return Math.hypot(x2 - x1, y2 - y1); }
+
+/** İki dikdörtgen kesişiyor mu (AABB). Çarpışmanın temeli. */
+function overlaps(ax, ay, aw, ah, bx, by, bw, bh) {
+  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+}
+
+function pointIn(px, py, x, y, w, h) {
+  return px >= x && px <= x + w && py >= y && py <= y + h;
+}
+
+/** Tekrarlanabilir rastgelelik (mulberry32) — aynı tohum hep aynı diziyi verir. */
+function makeRng(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+class Vec2 {
+  constructor(x = 0, y = 0) { this.x = x; this.y = y; }
+  set(x, y) { this.x = x; this.y = y; return this; }
+  copy(v) { this.x = v.x; this.y = v.y; return this; }
+  clone() { return new Vec2(this.x, this.y); }
+  add(v) { this.x += v.x; this.y += v.y; return this; }
+  sub(v) { this.x -= v.x; this.y -= v.y; return this; }
+  scale(s) { this.x *= s; this.y *= s; return this; }
+  get length() { return Math.hypot(this.x, this.y); }
+  normalize() { const l = this.length || 1; this.x /= l; this.y /= l; return this; }
+  dot(v) { return this.x * v.x + this.y * v.y; }
+  get angle() { return Math.atan2(this.y, this.x); }
+  static fromAngle(a, len = 1) { return new Vec2(Math.cos(a) * len, Math.sin(a) * len); }
+}
+
+  exports.TAU = TAU;
+  exports.DEG = DEG;
+  exports.clamp = clamp;
+  exports.lerp = lerp;
+  exports.damp = damp;
+  exports.approach = approach;
+  exports.sign = sign;
+  exports.rand = rand;
+  exports.randInt = randInt;
+  exports.pick = pick;
+  exports.chance = chance;
+  exports.distance = distance;
+  exports.overlaps = overlaps;
+  exports.pointIn = pointIn;
+  exports.makeRng = makeRng;
+  exports.Vec2 = Vec2;
+};
+
+__mods["motor/scene.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Sahne — varlıkları, haritayı, kamerayı ve parçacıkları bir arada tutar.
+//  Menü, oyun, duraklama ekranı… hepsi birer sahne.
+// ==========================================================================
+
+const { lerp, overlaps } = __req("motor/math.js");
+const { Particles } = __req("motor/particles.js");
+const { SpatialHash, stepBody } = __req("motor/physics.js");
+
+class Scene {
+  constructor() {
+    this.engine = null;
+    this.camera = null;          // motor atıyor
+    this.entities = [];
+    this.tilemap = null;
+    this.particles = new Particles();
+    this.gravity = 1800;
+    this.hash = new SpatialHash();
+    this.timers = [];
+    this.updateBelow = false;    // üstteki sahne bunu da güncellesin mi
+    this.renderBelow = true;     // altındaki sahne çizilmeye devam etsin mi
+    this._toAdd = [];
+    this._sortDirty = true;
+  }
+
+  // ---- varlık yönetimi --------------------------------------------------
+
+  add(e) {
+    e.scene = this;
+    this._toAdd.push(e);
+    this._sortDirty = true;
+    return e;
+  }
+
+  remove(e) { e.alive = false; this._sortDirty = true; }
+
+  find(tag) { return this.entities.filter((e) => e.alive && e.tags.has(tag)); }
+  first(tag) { return this.entities.find((e) => e.alive && e.tags.has(tag)) || null; }
+  count(tag) { return this.find(tag).length; }
+
+  /** Belirli bir alandaki varlıklar (uzamsal tablodan). */
+  queryRect(x, y, w, h, tag = null) {
+    return this.hash.query(x, y, w, h).filter((e) =>
+      e.alive && (!tag || e.tags.has(tag)) && overlaps(x, y, w, h, e.x, e.y, e.w, e.h));
+  }
+
+  /** sec saniye sonra fn çalıştır. */
+  after(sec, fn) { this.timers.push({ t: sec, fn }); }
+
+  _flush() {
+    if (this._toAdd.length) {
+      for (const e of this._toAdd) {
+        this.entities.push(e);
+        e.onAdd();
+      }
+      this._toAdd.length = 0;
+    }
+    let removed = false;
+    for (let i = this.entities.length - 1; i >= 0; i--) {
+      if (!this.entities[i].alive) {
+        this.entities[i].onRemove();
+        this.entities.splice(i, 1);
+        removed = true;
+      }
+    }
+    if (removed) this._sortDirty = true;
+  }
+
+  // ---- döngü ------------------------------------------------------------
+
+  /** Her kare: girdi okuma, animasyon. Fizikten ÖNCE çalışır. */
+  update(dt) {
+    this._flush();
+    for (const e of this.entities) if (e.alive) e.update(dt);
+
+    for (let i = this.timers.length - 1; i >= 0; i--) {
+      const t = this.timers[i];
+      t.t -= dt;
+      if (t.t <= 0) { this.timers.splice(i, 1); t.fn(); }
+    }
+  }
+
+  /** Sabit adım: fizik. Kare hızı ne olursa olsun aynı sonucu verir. */
+  fixedUpdate(dt) {
+    this._flush();
+
+    const solids = this.entities.filter((e) => e.alive && e.solid);
+    const world = { gravity: this.gravity, tilemap: this.tilemap, solids };
+
+    for (const e of this.entities) { e.px = e.x; e.py = e.y; }
+
+    // Hareketli platformlar önce ilerlesin ki üstündekileri doğru taşısınlar
+    for (const e of this.entities) {
+      if (!e.alive || !e.body || !e.body.kinematic) continue;
+      e.fixedUpdate(dt);
+      stepBody(e, dt, world);
+    }
+    for (const e of this.entities) {
+      if (!e.alive || (e.body && e.body.kinematic)) continue;
+      e.fixedUpdate(dt);
+      if (e.body) stepBody(e, dt, world);
+    }
+
+    this._checkOverlaps();
+    this._flush();
+  }
+
+  /** Fizikten SONRA: kamera ve parçacıklar. */
+  lateUpdate(dt) {
+    if (this.camera) this.camera.update(dt);
+    this.particles.update(dt);
+  }
+
+  _checkOverlaps() {
+    this.hash.clear();
+    for (const e of this.entities) if (e.alive && e.w > 0 && e.h > 0) this.hash.insert(e);
+
+    for (const e of this.entities) {
+      if (!e.alive || !e.overlapTags) continue;
+      for (const other of this.hash.query(e.x, e.y, e.w, e.h)) {
+        if (other === e || !other.alive) continue;
+        let wanted = false;
+        for (const t of e.overlapTags) if (other.tags.has(t)) { wanted = true; break; }
+        if (!wanted) continue;
+        if (!overlaps(e.x, e.y, e.w, e.h, other.x, other.y, other.w, other.h)) continue;
+        e.onOverlap(other);
+        if (!e.alive) break;
+      }
+    }
+  }
+
+  // ---- çizim ------------------------------------------------------------
+
+  render(r, alpha) {
+    // Fizik 60Hz, ekran 120Hz olabilir; aradaki konumu doldur ki akıcı görünsün
+    for (const e of this.entities) {
+      e.rx = lerp(e.px, e.x, alpha);
+      e.ry = lerp(e.py, e.y, alpha);
+    }
+
+    this.renderBackground(r);
+
+    if (this.camera) r.beginWorld(this.camera);
+    if (this.tilemap) this.tilemap.render(r, this.camera);
+    this.renderWorld(r);
+
+    if (this._sortDirty) {
+      this.entities.sort((a, b) => a.z - b.z);
+      this._sortDirty = false;
+    }
+    for (const e of this.entities) if (e.alive && e.visible) e.render(r);
+
+    this.particles.render(r);
+    if (this.engine && this.engine.debug) this._renderDebug(r);
+    if (this.camera) r.endWorld();
+
+    this.renderUI(r);
+  }
+
+  _renderDebug(r) {
+    for (const e of this.entities) {
+      if (!e.alive || e.w <= 0) continue;
+      const color = e.solid ? '#ff00ff' : (e.body ? '#00ff88' : '#ffaa00');
+      r.rect(e.rx, e.ry, e.w, e.h, null, { stroke: color, lineWidth: 1, alpha: 0.9 });
+    }
+  }
+
+  // ---- kancalar ---------------------------------------------------------
+  onEnter() {}
+  onExit() {}
+  renderBackground(r) {}   // kamera dışında — gökyüzü
+  renderWorld(r) {}        // kamera içinde — dekor
+  renderUI(r) {}           // kamera dışında — skor, kalp
+}
+
+  exports.Scene = Scene;
+};
+
+__mods["motor/particles.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Parçacıklar — havuzlu (pooled).
+//
+//  Her patlamada yeni nesne yaratmak çöp toplayıcıyı tetikler ve oyun takılır.
+//  Bu yüzden parçacıklar bir kez yaratılıp sürekli yeniden kullanılıyor.
+// ==========================================================================
+
+const { rand } = __req("motor/math.js");
+
+function range(v, fallback = 0) {
+  if (v === undefined) return fallback;
+  return Array.isArray(v) ? rand(v[0], v[1]) : v;
+}
+
+class Particles {
+  constructor(max = 800) {
+    this.items = new Array(max);
+    for (let i = 0; i < max; i++) {
+      this.items[i] = { active: false, x: 0, y: 0, vx: 0, vy: 0, gx: 0, gy: 0,
+        life: 0, maxLife: 1, size: 2, endSize: 0, color: '#fff', shape: 'rect',
+        rot: 0, vrot: 0, drag: 0 };
+    }
+    this.cursor = 0;
+    this.active = 0;
+  }
+
+  _next() {
+    // Havuzda boş yer ara; doluysa en eskisinin üstüne yaz
+    for (let i = 0; i < this.items.length; i++) {
+      const idx = (this.cursor + i) % this.items.length;
+      if (!this.items[idx].active) { this.cursor = (idx + 1) % this.items.length; return this.items[idx]; }
+    }
+    const p = this.items[this.cursor];
+    this.cursor = (this.cursor + 1) % this.items.length;
+    return p;
+  }
+
+  /**
+   * Tek parçacık. Sayısal alanlar [min, max] dizisi olarak da verilebilir:
+   *   emit({ x, y, speed: [40, 120], angle: [0, TAU], life: [0.3, 0.6] })
+   */
+  emit(o) {
+    const p = this._next();
+    const speed = range(o.speed, 0);
+    const angle = range(o.angle, 0);
+    p.active = true;
+    p.x = range(o.x); p.y = range(o.y);
+    p.vx = o.vx !== undefined ? range(o.vx) : Math.cos(angle) * speed;
+    p.vy = o.vy !== undefined ? range(o.vy) : Math.sin(angle) * speed;
+    p.gx = range(o.gravityX, 0);
+    p.gy = range(o.gravityY, 0);
+    p.maxLife = range(o.life, 0.5);
+    p.life = p.maxLife;
+    p.size = range(o.size, 3);
+    p.endSize = o.endSize !== undefined ? range(o.endSize) : 0;
+    p.color = Array.isArray(o.color) ? o.color[(Math.random() * o.color.length) | 0] : (o.color || '#fff');
+    p.shape = o.shape || 'rect';
+    p.rot = range(o.rot, 0);
+    p.vrot = range(o.vrot, 0);
+    p.drag = range(o.drag, 0);
+    return p;
+  }
+
+  burst(count, o) { for (let i = 0; i < count; i++) this.emit(o); }
+
+  update(dt) {
+    let active = 0;
+    for (const p of this.items) {
+      if (!p.active) continue;
+      p.life -= dt;
+      if (p.life <= 0) { p.active = false; continue; }
+      if (p.drag) {
+        const d = Math.exp(-p.drag * dt);
+        p.vx *= d; p.vy *= d;
+      }
+      p.vx += p.gx * dt;
+      p.vy += p.gy * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.rot += p.vrot * dt;
+      active++;
+    }
+    this.active = active;
+  }
+
+  render(r) {
+    for (const p of this.items) {
+      if (!p.active) continue;
+      const t = p.life / p.maxLife;            // 1 -> 0
+      const size = p.endSize + (p.size - p.endSize) * t;
+      if (size <= 0.2) continue;
+      const alpha = Math.min(1, t * 1.6);      // sonda soluklaş
+      if (p.shape === 'circle') {
+        r.circle(p.x, p.y, size / 2, p.color, { alpha });
+      } else {
+        const ctx = r.ctx;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(p.x, p.y);
+        if (p.rot) ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-size / 2, -size / 2, size, size);
+        ctx.restore();
+      }
+    }
+  }
+
+  clear() { for (const p of this.items) p.active = false; this.active = 0; }
+}
+
+  exports.Particles = Particles;
+};
+
+__mods["motor/physics.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Fizik ve çarpışma.
+//
+//  Yöntem: EKSEN AYRIMI. Önce yatayda hareket edip sıkışmayı çöz, sonra
+//  dikeyde. Platform oyunlarının klasik ve en güvenilir yolu — köşelere
+//  takılma, duvara yapışma gibi klasik hatalar bu sayede çıkmıyor.
+// ==========================================================================
+
+const { overlaps, sign } = __req("motor/math.js");
+
+class Body {
+  constructor(o = {}) {
+    this.gravityScale = o.gravityScale ?? 1;
+    this.maxFall = o.maxFall ?? 1400;
+    this.kinematic = o.kinematic ?? false;   // yerçekimi yok, itilmez (platformlar)
+    this.collidesTiles = o.collidesTiles !== false;
+    this.collidesSolids = o.collidesSolids !== false;
+    this.usesOneWay = o.usesOneWay !== false;
+    this.bounce = o.bounce ?? 0;
+
+    // her adım güncellenen durum
+    this.onGround = false;
+    this.wasOnGround = false;
+    this.hitCeiling = false;
+    this.hitWall = 0;        // -1 sol, +1 sağ
+    this.ground = null;      // üstünde durduğu hareketli platform (varsa)
+  }
+}
+
+/** Bir varlığı bir adım ilerletir. world = { gravity, tilemap, solids } */
+function stepBody(e, dt, world) {
+  const b = e.body;
+  if (!b) return;
+
+  b.wasOnGround = b.onGround;
+  b.onGround = false;
+  b.hitCeiling = false;
+  b.hitWall = 0;
+  b.ground = null;
+
+  if (b.kinematic) {
+    e.x += e.vx * dt;
+    e.y += e.vy * dt;
+    return;
+  }
+
+  e.vy += world.gravity * b.gravityScale * dt;
+  if (e.vy > b.maxFall) e.vy = b.maxFall;
+
+  moveX(e, e.vx * dt, world);
+  moveY(e, e.vy * dt, world);
+}
+
+function moveX(e, dx, world) {
+  if (dx === 0) return;
+  const b = e.body;
+  const prevLeft = e.x;
+  const prevRight = e.x + e.w;
+  e.x += dx;
+  let hit = false;
+
+  // ÖNEMLİ: yalnızca hareketten ÖNCE engelin dışındaysak itiyoruz. Varlık
+  // zaten bir karonun içinde kalmışsa (platform duvara sıkıştırdı, elle
+  // konumlandırıldı…) itmek onu karonun öbür tarafına ışınlar. Bu denetim
+  // olmadan böyle bir varlık zeminin altına düşüyordu.
+  const resolve = (t) => {
+    if (dx > 0) {
+      if (prevRight > t.x + 0.5) return;
+      e.x = Math.min(e.x, t.x - e.w);
+    } else {
+      if (prevLeft < t.x + t.w - 0.5) return;
+      e.x = Math.max(e.x, t.x + t.w);
+    }
+    hit = true;
+  };
+
+  if (b.collidesTiles && world.tilemap) {
+    // Yatayda tek yönlü platformlar yok sayılır — yandan geçilebilmeli
+    for (const t of world.tilemap.solidsIn(e.x, e.y, e.w, e.h, false)) resolve(t);
+  }
+
+  if (b.collidesSolids && world.solids) {
+    for (const s of world.solids) {
+      if (s === e || !s.alive || s.oneWay) continue;
+      if (!overlaps(e.x, e.y, e.w, e.h, s.x, s.y, s.w, s.h)) continue;
+      resolve(s);
+    }
+  }
+
+  if (hit) {
+    b.hitWall = sign(dx);
+    e.vx = b.bounce ? -e.vx * b.bounce : 0;
+    if (e.onWallHit) e.onWallHit(b.hitWall);
+  }
+}
+
+function moveY(e, dy, world) {
+  if (dy === 0) return;
+  const b = e.body;
+  const prevBottom = e.y + e.h;    // hareketten ÖNCEKİ ayak hizası
+  e.y += dy;
+  let hit = false;
+  let ground = null;
+
+  const prevTop = e.y - dy;
+  const resolveRect = (t, isOneWay) => {
+    if (dy > 0) {
+      // Tek yönlü platform yalnızca üstünden basılınca durdurur;
+      // normal karolar için de aynı kural işi görüyor: hareketten önce
+      // ayaklarımız karonun üstündeyse dur, içindeysek serbest bırak.
+      if (isOneWay && !b.usesOneWay) return;
+      if (prevBottom > t.y + 0.5) return;
+      e.y = Math.min(e.y, t.y - e.h);
+    } else {
+      if (isOneWay) return;                       // alttan geçilebilir
+      if (prevTop < t.y + t.h - 0.5) return;
+      e.y = Math.max(e.y, t.y + t.h);
+    }
+    hit = true;
+  };
+
+  if (b.collidesTiles && world.tilemap) {
+    for (const t of world.tilemap.solidsIn(e.x, e.y, e.w, e.h, true)) {
+      resolveRect(t, t.oneWay);
+    }
+  }
+
+  if (b.collidesSolids && world.solids) {
+    for (const s of world.solids) {
+      if (s === e || !s.alive) continue;
+      if (!overlaps(e.x, e.y, e.w, e.h, s.x, s.y, s.w, s.h)) continue;
+      const before = e.y;
+      resolveRect(s, !!s.oneWay);
+      if (e.y !== before && dy > 0) ground = s;   // bu platformun üstündeyiz
+    }
+  }
+
+  if (hit) {
+    if (dy > 0) {
+      b.onGround = true;
+      b.ground = ground;
+      if (e.onLand && !b.wasOnGround) e.onLand(e.vy);
+    } else {
+      b.hitCeiling = true;
+      if (e.onCeiling) e.onCeiling();
+    }
+    // Zıplayan cisimler için: hız çok düştüyse tamamen durdur, titremesin
+    if (b.bounce && Math.abs(e.vy) > 60) e.vy = -e.vy * b.bounce;
+    else e.vy = 0;
+  }
+}
+
+/**
+ * Uzamsal tablo — "şu dikdörtgene yakın varlıklar kim?" sorusuna
+ * her şeyi taramadan cevap verir. Sahne, çakışma testlerinde kullanıyor.
+ */
+class SpatialHash {
+  constructor(cellSize = 96) {
+    this.cellSize = cellSize;
+    this.cells = new Map();
+  }
+
+  clear() { this.cells.clear(); }
+
+  _key(cx, cy) { return cx + ',' + cy; }
+
+  insert(e) {
+    const cs = this.cellSize;
+    const c0 = Math.floor(e.x / cs), c1 = Math.floor((e.x + e.w) / cs);
+    const r0 = Math.floor(e.y / cs), r1 = Math.floor((e.y + e.h) / cs);
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const k = this._key(c, r);
+        let list = this.cells.get(k);
+        if (!list) { list = []; this.cells.set(k, list); }
+        list.push(e);
+      }
+    }
+  }
+
+  query(x, y, w, h) {
+    const cs = this.cellSize;
+    const seen = new Set();
+    const out = [];
+    const c0 = Math.floor(x / cs), c1 = Math.floor((x + w) / cs);
+    const r0 = Math.floor(y / cs), r1 = Math.floor((y + h) / cs);
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const list = this.cells.get(this._key(c, r));
+        if (!list) continue;
+        for (const e of list) {
+          if (seen.has(e)) continue;
+          seen.add(e);
+          out.push(e);
+        }
+      }
+    }
+    return out;
+  }
+}
+
+  exports.Body = Body;
+  exports.stepBody = stepBody;
+  exports.SpatialHash = SpatialHash;
+};
+
+__mods["motor/entity.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Varlık (Entity) — sahnedeki her şeyin atası.
+// ==========================================================================
+
+class Entity {
+  constructor(x = 0, y = 0, w = 0, h = 0) {
+    this.x = x; this.y = y;
+    this.w = w; this.h = h;
+    this.px = x; this.py = y;    // bir önceki fizik adımındaki konum
+    this.rx = x; this.ry = y;    // çizim için ara değer (sahne dolduruyor)
+    this.vx = 0; this.vy = 0;
+
+    this.z = 0;                  // çizim sırası (küçük olan arkada)
+    this.alive = true;
+    this.visible = true;
+    this.scene = null;
+    this.body = null;            // Body eklenirse fizik uygulanır
+    this.solid = false;          // başkaları buna çarpsın mı (platformlar)
+    this.oneWay = false;
+    this.tags = new Set();
+    this.overlapTags = null;     // ['coin','enemy'] gibi -> onOverlap çağrılır
+  }
+
+  get cx() { return this.x + this.w / 2; }
+  get cy() { return this.y + this.h / 2; }
+  get left() { return this.x; }
+  get right() { return this.x + this.w; }
+  get top() { return this.y; }
+  get bottom() { return this.y + this.h; }
+
+  tag(...names) { for (const n of names) this.tags.add(n); return this; }
+  is(name) { return this.tags.has(name); }
+
+  destroy() {
+    if (!this.alive) return;
+    this.alive = false;
+    if (this.scene) this.scene.remove(this);
+  }
+
+  // ---- kancalar (alt sınıflar doldurur) ---------------------------------
+  onAdd() {}
+  onRemove() {}
+  update(dt) {}          // her kare — girdi, animasyon
+  fixedUpdate(dt) {}     // sabit adım — fizik/mantık
+  render(r) {}
+  onOverlap(other) {}
+  // onLand(vy), onCeiling(), onWallHit(dir) fizik tarafından çağrılır
+}
+
+  exports.Entity = Entity;
+};
+
+__mods["motor/tilemap.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Karo haritası (tilemap).
+//
+//  Bölümler metin satırı olarak yazılıyor; her karakterin ne olduğunu
+//  "legend" söylüyor. Katı karolar fizik tarafından duvar/zemin sayılıyor.
+// ==========================================================================
+
+class Tilemap {
+  /**
+   * @param {string[]} rows   her biri bir satır ('#....#' gibi)
+   * @param {object} legend   karakter -> { solid, oneWay, color, texture, textureTop, tag }
+   */
+  constructor({ rows, tileSize = 32, legend = {} }) {
+    this.tileSize = tileSize;
+    this.legend = legend;
+    this.cols = rows.reduce((m, r) => Math.max(m, r.length), 0);
+    // Satırları eşit uzunluğa tamamla — elle yazarken bir karakter eksik kalabiliyor
+    this.rows = rows.map((r) => r.padEnd(this.cols, '.'));
+    this.rowCount = this.rows.length;
+
+    // Üstü açık katı karolar "tepe" görünümü alsın (çimenli üst yüz gibi)
+    this.isTop = this.rows.map((row, y) => {
+      const line = new Array(this.cols).fill(false);
+      for (let x = 0; x < this.cols; x++) {
+        const d = this.def(x, y);
+        if (!d || !d.solid) continue;
+        const above = this.def(x, y - 1);
+        line[x] = !(above && above.solid && !above.oneWay);
+      }
+      return line;
+    });
+  }
+
+  get pixelWidth() { return this.cols * this.tileSize; }
+  get pixelHeight() { return this.rowCount * this.tileSize; }
+
+  charAt(col, row) {
+    if (row < 0 || row >= this.rowCount || col < 0 || col >= this.cols) return null;
+    return this.rows[row][col];
+  }
+
+  def(col, row) {
+    const ch = this.charAt(col, row);
+    return ch === null ? null : (this.legend[ch] || null);
+  }
+
+  isSolid(col, row) {
+    const d = this.def(col, row);
+    return !!(d && d.solid);
+  }
+
+  setTile(col, row, ch) {
+    if (row < 0 || row >= this.rowCount || col < 0 || col >= this.cols) return;
+    const line = this.rows[row];
+    this.rows[row] = line.slice(0, col) + ch + line.slice(col + 1);
+  }
+
+  colAt(worldX) { return Math.floor(worldX / this.tileSize); }
+  rowAt(worldY) { return Math.floor(worldY / this.tileSize); }
+
+  /**
+   * Verilen dünya dikdörtgeniyle kesişen KATI karoları döndürür.
+   * Fizik bunu saniyede yüzlerce kez çağırıyor, o yüzden sadece kesişen
+   * karo aralığı taranıyor — tüm harita değil.
+   */
+  solidsIn(x, y, w, h, includeOneWay = true) {
+    const ts = this.tileSize;
+    const out = [];
+    const c0 = Math.max(0, Math.floor(x / ts));
+    const c1 = Math.min(this.cols - 1, Math.floor((x + w - 0.0001) / ts));
+    const r0 = Math.max(0, Math.floor(y / ts));
+    const r1 = Math.min(this.rowCount - 1, Math.floor((y + h - 0.0001) / ts));
+    for (let row = r0; row <= r1; row++) {
+      for (let col = c0; col <= c1; col++) {
+        const d = this.def(col, row);
+        if (!d || !d.solid) continue;
+        if (d.oneWay && !includeOneWay) continue;
+        out.push({ x: col * ts, y: row * ts, w: ts, h: ts, oneWay: !!d.oneWay, def: d, col, row });
+      }
+    }
+    return out;
+  }
+
+  /** Bir dikdörtgenin değdiği TÜM karoları (katı olmayanlar dahil) gezer. */
+  eachTileIn(x, y, w, h, cb) {
+    const ts = this.tileSize;
+    const c0 = Math.max(0, Math.floor(x / ts));
+    const c1 = Math.min(this.cols - 1, Math.floor((x + w - 0.0001) / ts));
+    const r0 = Math.max(0, Math.floor(y / ts));
+    const r1 = Math.min(this.rowCount - 1, Math.floor((y + h - 0.0001) / ts));
+    for (let row = r0; row <= r1; row++) {
+      for (let col = c0; col <= c1; col++) {
+        const d = this.def(col, row);
+        if (d) cb(d, col, row);
+      }
+    }
+  }
+
+  /** Sadece ekranda görünen karoları çizer. */
+  render(r, camera) {
+    const ts = this.tileSize;
+    const view = camera.viewRect(ts);
+    const c0 = Math.max(0, Math.floor(view.x / ts));
+    const c1 = Math.min(this.cols - 1, Math.floor((view.x + view.w) / ts));
+    const r0 = Math.max(0, Math.floor(view.y / ts));
+    const r1 = Math.min(this.rowCount - 1, Math.floor((view.y + view.h) / ts));
+
+    for (let row = r0; row <= r1; row++) {
+      for (let col = c0; col <= c1; col++) {
+        const d = this.def(col, row);
+        if (!d || d.invisible) continue;
+        const x = col * ts;
+        const y = row * ts;
+        const tex = (this.isTop[row][col] && d.textureTop) ? d.textureTop : d.texture;
+        if (tex) r.sprite(tex, x, y, { w: ts, h: ts });
+        else if (d.color) r.rect(x, y, ts, ts, d.color);
+      }
+    }
+  }
+}
+
+  exports.Tilemap = Tilemap;
+};
+
+__mods["motor/ui.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Dokunmatik kumanda — telefonda oynanabilsin diye.
+//  Masaüstünde gizli durur, ekrana ilk dokunuşta kendiliğinden belirir.
+// ==========================================================================
+
+class TouchPad {
+  constructor(input, renderer, opts = {}) {
+    this.input = input;
+    this.renderer = renderer;
+    const W = renderer.width;
+    const H = renderer.height;
+    const rad = opts.radius || 44;
+    const m = opts.margin || 26;
+
+    this.buttons = opts.buttons || [
+      { action: 'left',  x: m + rad,               y: H - m - rad, r: rad,        label: '‹' },
+      { action: 'right', x: m + rad * 3 + 18,      y: H - m - rad, r: rad,        label: '›' },
+      { action: 'jump',  x: W - m - rad * 1.15,    y: H - m - rad, r: rad * 1.15, label: '↑' },
+    ];
+    this.alwaysShow = opts.alwaysShow ?? false;
+    this.opacity = opts.opacity ?? 0.28;
+  }
+
+  get visible() { return this.alwaysShow || this.input.touchUsed; }
+
+  update() {
+    for (const b of this.buttons) b.active = false;
+
+    if (this.visible) {
+      for (const p of this.input.pointers.values()) {
+        for (const b of this.buttons) {
+          // Yarıçapı biraz geniş tutuyoruz; parmak tam ortaya denk gelmiyor
+          if (Math.hypot(p.x - b.x, p.y - b.y) <= b.r * 1.3) b.active = true;
+        }
+      }
+    }
+    for (const b of this.buttons) this.input.setVirtual(b.action, !!b.active);
+  }
+
+  render(r) {
+    if (!this.visible) return;
+    for (const b of this.buttons) {
+      const a = b.active ? this.opacity * 2.2 : this.opacity;
+      r.circle(b.x, b.y, b.r, '#ffffff', { alpha: a * 0.5 });
+      r.circle(b.x, b.y, b.r, null, { stroke: '#ffffff', lineWidth: 2, alpha: a + 0.2 });
+      r.text(b.label, b.x, b.y, {
+        size: b.r, align: 'center', baseline: 'middle',
+        color: '#ffffff', alpha: a + 0.45,
+      });
+    }
+  }
+}
+
+  exports.TouchPad = TouchPad;
+};
+
+__mods["motor/texture.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Doku üretimi.
+//
+//  Bu motorda dış görsel dosyası YOK — her şey kodla çiziliyor. Böylece
+//  oyun tek dosyaya sığıyor, yükleme beklemesi olmuyor, hiçbir şey kırılmıyor.
+// ==========================================================================
+
+/** Verilen boyutta bir çizim yüzeyi açar, draw(ctx, w, h) ile doldurur. */
+function makeTexture(w, h, draw) {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  const ctx = c.getContext('2d');
+  draw(ctx, c.width, c.height);
+  return c;
+}
+
+/** Dış görsel gerekirse (bu oyunda kullanılmıyor). */
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Görsel yüklenemedi: ' + src));
+    img.src = src;
+  });
+}
+
+/** Yuvarlak köşeli dolu dikdörtgen — doku çizerken çok işe yarıyor. */
+function roundRect(ctx, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+  exports.makeTexture = makeTexture;
+  exports.loadImage = loadImage;
+  exports.roundRect = roundRect;
+};
+
+__mods["oyun/scenes.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Sahneler: menü, oyun, duraklama, bitiş ekranları.
+// ==========================================================================
+
+const { Scene, Tilemap, clamp, rand, TAU } = __req("motor/index.js");
+const { TILE, LEVELS } = __req("oyun/levels.js");
+const { art } = __req("oyun/assets.js");
+const { Player, Walker, Coin, MovingPlatform, Checkpoint, Goal } = __req("oyun/actors.js");
+
+// Haritadaki her karakterin ne anlama geldiği
+const LEGEND = {
+  '#': { solid: true, texture: art.dirt, textureTop: art.grassTop },
+  'S': { solid: true, texture: art.stone },
+  '=': { solid: true, oneWay: true, texture: art.plank },
+  '^': { solid: false, deadly: true, texture: art.spike },
+};
+
+const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+
+function formatTime(t) {
+  const m = Math.floor(t / 60);
+  const s = Math.floor(t % 60);
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function heart(r, x, y, filled) {
+  const ctx = r.ctx;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  ctx.moveTo(0, 4);
+  ctx.bezierCurveTo(-9, -4, -3, -10, 0, -4);
+  ctx.bezierCurveTo(3, -10, 9, -4, 0, 4);
+  ctx.closePath();
+  ctx.fillStyle = filled ? '#ff5c6c' : 'rgba(255,255,255,0.22)';
+  ctx.fill();
+  if (filled) { ctx.strokeStyle = '#c62b3d'; ctx.lineWidth = 1.5; ctx.stroke(); }
+  ctx.restore();
+}
+
+// ==========================================================================
+//  Oyun sahnesi
+// ==========================================================================
+
+class GameScene extends Scene {
+  constructor(levelIndex = 0, carry = null) {
+    super();
+    this.levelIndex = levelIndex;
+    this.lives = carry ? carry.lives : 3;
+    this.score = carry ? carry.score : 0;
+    this.coins = 0;
+    this.totalCoins = 0;
+    this.time = 0;
+    this.state = 'play';        // play | dead | won
+    this.hintT = 6;
+    this.toastT = 2.8;
+    this.checkpoint = null;
+    this.popups = [];
+    this.clouds = [];
+  }
+
+  onEnter() {
+    const level = LEVELS[this.levelIndex];
+    this.levelName = level.name;
+    this.tilemap = new Tilemap({ rows: level.rows.slice(), tileSize: TILE, legend: LEGEND });
+    this.gravity = 1800;
+    this._spawn();
+
+    this.camera.bounds = { x: 0, y: 0, w: this.tilemap.pixelWidth, h: this.tilemap.pixelHeight };
+    this.camera.follow(this.player, { lookahead: 90, smooth: 9, deadzoneX: 26, deadzoneY: 46 });
+    this.camera.snap();
+
+    for (let i = 0; i < 12; i++) {
+      // Bulutlar 0.35 parallax katmanında yaşıyor; dünya genişliğinin tamamına
+      // yayarsak ekranda hemen hiç görünmezler — o katmanın genişliğine yayıyoruz
+      this.clouds.push({
+        x: rand(-200, this.tilemap.pixelWidth * 0.35 + 500), y: rand(10, 210),
+        s: rand(0.45, 1), v: rand(3, 11),
+      });
+    }
+
+    this.engine.audio.startMusic();
+  }
+
+  onExit() { this.engine.audio.stopMusic(); }
+
+  /** Haritadaki yerleşim karakterlerini gerçek nesnelere çevirir. */
+  _spawn() {
+    const tm = this.tilemap;
+    for (let row = 0; row < tm.rowCount; row++) {
+      for (let col = 0; col < tm.cols; col++) {
+        const ch = tm.charAt(col, row);
+        const x = col * TILE;
+        const y = row * TILE;
+        switch (ch) {
+          case '@':
+            this.player = this.add(new Player(x + 5, y + TILE - 30));
+            this.startPos = { x: x + 5, y: y + TILE - 30 };
+            break;
+          case 'o': this.add(new Coin(x, y)); this.totalCoins++; break;
+          case 'e': this.add(new Walker(x + 2, y + TILE - 26)); break;
+          case 'H': this.add(new MovingPlatform(x, y + 8, 'x')); break;
+          case 'V': this.add(new MovingPlatform(x, y + 8, 'y')); break;
+          case 'C': this.add(new Checkpoint(x, y)); break;
+          case 'B': this.add(new Goal(x, y)); break;
+          default: continue;
+        }
+        tm.setTile(col, row, '.');   // yerleşim karakteri zemin değildir
+      }
+    }
+  }
+
+  // ---- olaylar ----------------------------------------------------------
+
+  addScore(n, x, y) {
+    this.score += n;
+    if (x !== undefined) this.popups.push({ x, y, text: '+' + n, t: 0.9 });
+  }
+
+  collectCoin(coin) {
+    this.coins++;
+    this.addScore(100, coin.cx, coin.y);
+    this.engine.audio.play('coin');
+    this.particles.burst(10, {
+      x: coin.cx, y: coin.cy, speed: [50, 150], angle: [0, TAU],
+      life: [0.2, 0.45], size: [2, 5], color: ['#ffd23f', '#fff3b0'],
+      shape: 'circle', gravityY: 240,
+    });
+  }
+
+  setCheckpoint(cp) {
+    this.checkpoint = { x: cp.x - 4, y: cp.bottom - 30 };
+    this.popups.push({ x: cp.cx, y: cp.y, text: 'kayıt', t: 1.2 });
+  }
+
+  onPlayerHurt() {
+    this.lives--;
+    if (this.lives <= 0) { this.lives = 0; this.player.die(); }
+  }
+
+  onPlayerDied() {
+    if (this.state !== 'play') return;
+    this.state = 'dead';
+    if (this.lives > 0) this.lives--;      // düşerek ölmek de bir cana mal olur
+    this.engine.audio.stopMusic();
+    this.after(1.5, () => {
+      if (this.lives > 0) this._respawn();
+      else this.engine.push(new GameOverScene(this));
+    });
+  }
+
+  _respawn() {
+    const p = this.player;
+    const at = this.checkpoint || this.startPos;
+    p.dead = false;
+    p.control = true;
+    p.invuln = 1.2;
+    p.body.collidesTiles = true;
+    p.body.collidesSolids = true;
+    p.x = at.x; p.y = at.y;
+    p.px = p.x; p.py = p.y;
+    p.vx = 0; p.vy = 0;
+    this.state = 'play';
+    this.camera.snap();
+    this.engine.audio.startMusic();
+  }
+
+  reachGoal() {
+    if (this.state !== 'play') return;
+    this.state = 'won';
+    this.player.control = false;
+    this.player.vx = 0;
+    this.engine.audio.stopMusic();
+    this.engine.audio.play('win');
+
+    const timeBonus = Math.max(0, 500 - Math.floor(this.time) * 4);
+    this.score += this.lives * 250 + timeBonus;
+    this.timeBonus = timeBonus;
+
+    // konfeti
+    for (let i = 0; i < 3; i++) {
+      this.after(i * 0.18, () => this.particles.burst(40, {
+        x: [this.camera.x - 200, this.camera.x + 200],
+        y: this.camera.y - 300,
+        speed: [40, 120], angle: [Math.PI * 0.2, Math.PI * 0.8],
+        life: [1.2, 2.2], size: [4, 9], gravityY: 260, drag: 0.6,
+        vrot: [-6, 6], color: ['#ff6b6b', '#ffd23f', '#4ade80', '#5aa9ff', '#c99cf0'],
+      }));
+    }
+    this.after(1.6, () => this.engine.push(new WinScene(this)));
+  }
+
+  restart() { this.engine.setScene(new GameScene(this.levelIndex)); }
+
+  // ---- döngü ------------------------------------------------------------
+
+  update(dt) {
+    super.update(dt);
+    const input = this.engine.input;
+
+    if (this.state === 'play') this.time += dt;
+    if (this.hintT > 0) this.hintT -= dt;
+    if (this.toastT > 0) this.toastT -= dt;
+
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      const p = this.popups[i];
+      p.t -= dt;
+      p.y -= 26 * dt;
+      if (p.t <= 0) this.popups.splice(i, 1);
+    }
+
+    for (const c of this.clouds) {
+      c.x += c.v * dt;
+      if (c.x > this.tilemap.pixelWidth * 0.35 + 600) c.x = -300;
+    }
+
+    if (input.pressed('pause') && this.state === 'play') {
+      this.engine.audio.play('blip');
+      this.engine.push(new PauseScene(this));
+    }
+    if (input.pressed('restart')) this.restart();
+  }
+
+  // ---- çizim ------------------------------------------------------------
+
+  renderBackground(r) {
+    r.gradient(0, 0, r.width, r.height, [
+      [0, '#69bfe8'], [0.5, '#9ad9f0'], [1, '#d6f0fa'],
+    ]);
+
+    // Uzak tepeler — kamerayla daha yavaş kayıyor (parallax)
+    this._layer(r, art.hillFar, 0.15, 0.82);
+    // Bulutlar
+    r.beginWorld(this.camera, 0.35);
+    for (const c of this.clouds) {
+      r.sprite(art.cloud, c.x, c.y, { w: 150 * c.s, h: 62 * c.s, alpha: 0.85 });
+    }
+    r.endWorld();
+    // Yakın tepeler
+    this._layer(r, art.hillNear, 0.42, 0.90);
+  }
+
+  /**
+   * Bir dokuyu ekranı kaplayacak şekilde yan yana döşer.
+   * bottomFrac: dokunun ALT kenarı ekranın hangi yüksekliğine denk gelsin (0..1).
+   * Üstten hizalayınca tepeler zeminin arkasında kalıp hiç görünmüyordu.
+   */
+  _layer(r, tex, parallax, bottomFrac) {
+    r.beginWorld(this.camera, parallax);
+    const left = this.camera.x * parallax - r.width / 2;
+    const y = this.camera.y * parallax + r.height * (bottomFrac - 0.5) - tex.height;
+    const start = Math.floor(left / tex.width) * tex.width;
+    for (let x = start; x < left + r.width + tex.width; x += tex.width) {
+      r.sprite(tex, x, y);
+    }
+    // ufuk çizgisinin altını doldur ki boşluk görünmesin
+    r.rect(left - 10, y + tex.height - 2, r.width + 40, r.height, parallax < 0.3 ? '#9fc4dd' : '#67a366');
+    r.endWorld();
+  }
+
+  renderWorld(r) {
+    for (const p of this.popups) {
+      r.text(p.text, p.x, p.y, {
+        size: 16, align: 'center', color: '#fff', font: FONT,
+        alpha: clamp(p.t * 1.6, 0, 1), stroke: 'rgba(0,0,0,0.5)', lineWidth: 3,
+      });
+    }
+  }
+
+  renderUI(r) {
+    r.rect(0, 0, r.width, 44, 'rgba(10,18,34,0.28)');
+
+    r.sprite(art.coin, 16, 11, { w: 22, h: 22 });
+    r.text(`${this.coins}/${this.totalCoins}`, 44, 13, {
+      size: 18, color: '#fff', font: FONT, shadow: 'rgba(0,0,0,0.45)',
+    });
+
+    for (let i = 0; i < 3; i++) heart(r, 132 + i * 26, 22, i < this.lives);
+
+    r.text(formatTime(this.time), r.width / 2, 13, {
+      size: 18, align: 'center', color: '#fff', font: FONT, shadow: 'rgba(0,0,0,0.45)',
+    });
+    r.text(String(this.score), r.width - 16, 13, {
+      size: 18, align: 'right', color: '#ffd23f', font: FONT, shadow: 'rgba(0,0,0,0.45)',
+    });
+
+    if (this.toastT > 0) {
+      const a = clamp(this.toastT, 0, 1);
+      r.text(this.levelName, r.width / 2, 74, {
+        size: 30, align: 'center', color: '#fff', font: FONT,
+        alpha: a, stroke: 'rgba(0,0,0,0.45)', lineWidth: 5,
+      });
+    }
+
+    if (this.hintT > 0) {
+      const a = clamp(this.hintT / 1.5, 0, 1);
+      const touch = this.engine.input.touchUsed;
+      const msg = touch
+        ? 'Soldaki oklarla yürü, sağdaki tuşla zıpla (havada bir kez daha)'
+        : '← → yürü · BOŞLUK zıpla (havada bir kez daha) · P duraklat · R baştan';
+      r.text(msg, r.width / 2, r.height - 42, {
+        size: 15, align: 'center', color: '#fff', font: FONT,
+        alpha: a * 0.92, stroke: 'rgba(0,0,0,0.5)', lineWidth: 4,
+      });
+    }
+
+    if (this.state === 'dead') {
+      r.rect(0, 0, r.width, r.height, 'rgba(10,10,20,0.35)');
+    }
+  }
+}
+
+// ==========================================================================
+//  Üst üste binen ekranlar
+// ==========================================================================
+
+class OverlayScene extends Scene {
+  constructor(game) {
+    super();
+    this.game = game;
+    this.renderBelow = true;
+    this.t = 0;
+  }
+  update(dt) { super.update(dt); this.t += dt; }
+
+  panel(r, title, lines, color = '#fff') {
+    r.rect(0, 0, r.width, r.height, 'rgba(8,12,24,0.62)');
+    const w = 420, h = 60 + lines.length * 30 + 40;
+    const x = (r.width - w) / 2;
+    const y = (r.height - h) / 2;
+    r.rect(x, y, w, h, 'rgba(18,26,46,0.94)', { radius: 18, stroke: 'rgba(255,255,255,0.16)', lineWidth: 2 });
+    r.text(title, r.width / 2, y + 26, {
+      size: 34, align: 'center', color, font: FONT,
+    });
+    lines.forEach((line, i) => {
+      r.text(line, r.width / 2, y + 84 + i * 30, {
+        size: 17, align: 'center', color: 'rgba(255,255,255,0.86)', font: FONT,
+      });
+    });
+  }
+
+  blink(r, msg) {
+    const a = 0.55 + Math.sin(this.t * 4) * 0.45;
+    r.text(msg, r.width / 2, r.height - 64, {
+      size: 17, align: 'center', color: '#fff', font: FONT, alpha: a,
+    });
+  }
+}
+
+class PauseScene extends OverlayScene {
+  update(dt) {
+    super.update(dt);
+    const input = this.engine.input;
+    if (input.pressed('pause') || input.pressed('start')) {
+      this.engine.audio.play('blip');
+      this.engine.pop();
+    }
+    if (input.pressed('restart')) { this.engine.pop(); this.game.restart(); }
+  }
+  renderUI(r) {
+    this.panel(r, 'Duraklatıldı', [
+      `Para: ${this.game.coins}/${this.game.totalCoins}    Puan: ${this.game.score}`,
+      'P / ESC — devam et',
+      'R — baştan başla',
+    ]);
+  }
+}
+
+class GameOverScene extends OverlayScene {
+  onEnter() { this.engine.audio.stopMusic(); }
+  update(dt) {
+    super.update(dt);
+    const input = this.engine.input;
+    if (this.t > 0.6 && (input.pressed('start') || input.pressed('restart') || input.mouse.pressed)) {
+      this.engine.pop();
+      this.game.restart();
+    }
+  }
+  renderUI(r) {
+    this.panel(r, 'Oyun bitti', [
+      `Toplanan para: ${this.game.coins}/${this.game.totalCoins}`,
+      `Puan: ${this.game.score}`,
+    ], '#ff8b8b');
+    this.blink(r, 'Tekrar denemek için bas');
+  }
+}
+
+class WinScene extends OverlayScene {
+  update(dt) {
+    super.update(dt);
+    const input = this.engine.input;
+    if (this.t > 0.8 && (input.pressed('start') || input.pressed('restart') || input.mouse.pressed)) {
+      this.engine.pop();
+      this.game.restart();
+    }
+  }
+  renderUI(r) {
+    const g = this.game;
+    const perfect = g.coins === g.totalCoins;
+    this.panel(r, 'Bölüm tamam!', [
+      `Para: ${g.coins}/${g.totalCoins}${perfect ? '  ✦ hepsi!' : ''}`,
+      `Süre: ${formatTime(g.time)}   Süre bonusu: ${g.timeBonus}`,
+      `Kalan can bonusu: ${g.lives * 250}`,
+      `TOPLAM PUAN: ${g.score}`,
+    ], '#7CFFB2');
+    this.blink(r, 'Yeniden oynamak için bas');
+  }
+}
+
+// ==========================================================================
+//  Başlangıç ekranı
+// ==========================================================================
+
+class TitleScene extends Scene {
+  constructor() {
+    super();
+    this.t = 0;
+    this.sparks = [];
+  }
+
+  onEnter() {
+    this.camera.x = 0;
+    this.camera.y = 0;
+    for (let i = 0; i < 26; i++) {
+      this.sparks.push({ x: rand(0, 960), y: rand(0, 540), r: rand(1.5, 4), v: rand(8, 26), p: rand(0, TAU) });
+    }
+  }
+
+  update(dt) {
+    super.update(dt);
+    this.t += dt;
+    for (const s of this.sparks) {
+      s.y -= s.v * dt;
+      s.x += Math.sin(this.t + s.p) * 8 * dt;
+      if (s.y < -10) { s.y = 550; s.x = rand(0, 960); }
+    }
+    const input = this.engine.input;
+    if (input.anyPressed) {
+      this.engine.audio.unlock();
+      this.engine.audio.play('select');
+      this.engine.setScene(new GameScene(0));
+    }
+  }
+
+  renderBackground(r) {
+    r.gradient(0, 0, r.width, r.height, [[0, '#101a33'], [0.6, '#1d2f52'], [1, '#2a4a72']]);
+    for (const s of this.sparks) {
+      r.circle(s.x, s.y, s.r, '#ffd23f', { alpha: 0.5 });
+    }
+  }
+
+  renderUI(r) {
+    const bob = Math.sin(this.t * 2) * 5;
+
+    r.text('KIVILCIM', r.width / 2, 128 + bob, {
+      size: 78, align: 'center', color: '#ffd23f', font: FONT,
+      stroke: 'rgba(0,0,0,0.45)', lineWidth: 8,
+    });
+    r.text('küçük bir oyun motoru — ve onun test oyunu', r.width / 2, 214 + bob, {
+      size: 18, align: 'center', color: 'rgba(255,255,255,0.8)', font: FONT,
+    });
+
+    const lines = [
+      '← →  ya da  A D    yürü',
+      'BOŞLUK / ↑          zıpla (havada bir kez daha)',
+      'düşmanın üstüne bas · bütün paraları topla · bayrağa ulaş',
+      'P duraklat · R baştan · M ses · F1 çarpışma kutuları',
+    ];
+    lines.forEach((line, i) => {
+      r.text(line, r.width / 2, 300 + i * 28, {
+        size: 16, align: 'center', color: 'rgba(255,255,255,0.72)', font: FONT,
+      });
+    });
+
+    const a = 0.5 + Math.sin(this.t * 4) * 0.5;
+    r.text('bir tuşa bas ya da ekrana dokun', r.width / 2, 452, {
+      size: 20, align: 'center', color: '#fff', font: FONT, alpha: a,
+    });
+  }
+}
+
+  exports.GameScene = GameScene;
+  exports.PauseScene = PauseScene;
+  exports.GameOverScene = GameOverScene;
+  exports.WinScene = WinScene;
+  exports.TitleScene = TitleScene;
+};
+
+__mods["oyun/levels.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Bölümler.
+//
+//  Harita düpedüz METİN. Bir karakteri değiştirdiğinde oyun değişir:
+//    #  toprak (üstü kendiliğinden çimenlenir)     =  tek yönlü tahta platform
+//    S  taş blok                                   ^  diken (öldürür)
+//    @  oyuncu başlangıcı                          o  para
+//    e  yürüyen düşman                             C  kontrol noktası
+//    H  yatay hareketli platform                   B  bitiş bayrağı
+//    V  dikey hareketli platform                   .  boşluk
+// ==========================================================================
+
+const TILE = 32;
+
+const LEVELS = [
+  {
+    name: 'Yeşil Vadi',
+    rows: [
+    '................................................................................................',
+    '................................................................................................',
+    '................................................................................................',
+    '................................................................................................',
+    '................................................................................................',
+    '................................................................................................',
+    '................................................................................................',
+    '................................................................................................',
+    '................................................................................................',
+    '.........................................................oooo......................oo...........',
+    '.........................................................====...............ooo.e.....e.........',
+    '.......................................oooo...................oo..........###############.......',
+    '......................................SSSSSS........oooo.....H.........##################.......',
+    '...............o.............oo.....................====...............##################....B.o',
+    '.....ooo............................................................#####################...####',
+    '..@.................e.......H.......e.........^^^.C.....V........########################...####',
+    '##############...###########....#############################....########################...####',
+    '##############...###########....#############################....########################...####',
+    '##############...###########....#############################....########################...####',
+    '##############...###########....#############################....########################...####',
+  ],
+  },
+];
+
+  exports.TILE = TILE;
+  exports.LEVELS = LEVELS;
+};
+
+__mods["oyun/assets.js"] = function (exports, __req, module) {
+// Görseller bir kez üretilip her yerde paylaşılıyor.
+const { createArt } = __req("oyun/art.js");
+const { TILE } = __req("oyun/levels.js");
+
+const art = createArt(TILE);
+
+  exports.art = art;
+};
+
+__mods["oyun/art.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Görseller — hepsi kodla çiziliyor. Projede tek bir .png yok.
+//  Bu sayede oyun tek dosyaya sığıyor ve yükleme ekranı gerekmiyor.
+// ==========================================================================
+
+const { makeTexture, roundRect, rand, makeRng } = __req("motor/index.js");
+
+function createArt(TS = 32) {
+  const art = {};
+
+  // --- toprak + çimen ----------------------------------------------------
+  const dirtBase = (ctx, w, h, rng) => {
+    ctx.fillStyle = '#8a5a3a';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#7a4d30';
+    for (let i = 0; i < 14; i++) {
+      const s = 2 + rng() * 3;
+      ctx.fillRect(rng() * w, rng() * h, s, s);
+    }
+    ctx.fillStyle = '#9a6a46';
+    for (let i = 0; i < 8; i++) ctx.fillRect(rng() * w, rng() * h, 2, 2);
+    ctx.fillStyle = 'rgba(0,0,0,0.16)';
+    ctx.fillRect(0, h - 3, w, 3);
+    ctx.fillRect(w - 3, 0, 3, h);
+  };
+
+  art.dirt = makeTexture(TS, TS, (ctx, w, h) => dirtBase(ctx, w, h, makeRng(7)));
+
+  art.grassTop = makeTexture(TS, TS, (ctx, w, h) => {
+    const rng = makeRng(3);
+    dirtBase(ctx, w, h, rng);
+    const gh = Math.round(h * 0.34);
+    ctx.fillStyle = '#4fb455';
+    ctx.fillRect(0, 0, w, gh);
+    // Alt kenarı dalgalı yap ki karo çizgisi belli olmasın
+    for (let x = 0; x < w; x += 4) {
+      ctx.fillRect(x, gh, 4, rng() > 0.5 ? 3 : 1);
+    }
+    ctx.fillStyle = '#69d46a';
+    ctx.fillRect(0, 0, w, 3);
+    ctx.fillStyle = '#3c9445';
+    for (let i = 0; i < 5; i++) ctx.fillRect(rng() * w, 2 + rng() * (gh - 4), 2, 2);
+  });
+
+  // --- taş ---------------------------------------------------------------
+  art.stone = makeTexture(TS, TS, (ctx, w, h) => {
+    const rng = makeRng(11);
+    ctx.fillStyle = '#6b768c';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#8290a8';
+    ctx.fillRect(0, 0, w, 3);
+    ctx.fillRect(0, 0, 3, h);
+    ctx.fillStyle = '#525c72';
+    ctx.fillRect(0, h - 4, w, 4);
+    ctx.fillRect(w - 4, 0, 4, h);
+    ctx.fillStyle = '#5f6a80';
+    for (let i = 0; i < 6; i++) ctx.fillRect(4 + rng() * (w - 10), 5 + rng() * (h - 12), 4, 3);
+  });
+
+  // --- tek yönlü tahta platform -----------------------------------------
+  art.plank = makeTexture(TS, TS, (ctx, w, h) => {
+    const t = Math.round(h * 0.34);
+    ctx.fillStyle = '#b57a42';
+    ctx.fillRect(0, 0, w, t);
+    ctx.fillStyle = '#cd9358';
+    ctx.fillRect(0, 0, w, 3);
+    ctx.fillStyle = '#8d5c30';
+    ctx.fillRect(0, t - 3, w, 3);
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    ctx.fillRect(w * 0.32, 3, 2, t - 6);
+    ctx.fillRect(w * 0.72, 3, 2, t - 6);
+  });
+
+  // --- diken (öldürücü) --------------------------------------------------
+  art.spike = makeTexture(TS, TS, (ctx, w, h) => {
+    const n = 3;
+    const bw = w / n;
+    for (let i = 0; i < n; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * bw + 1, h);
+      ctx.lineTo(i * bw + bw / 2, h * 0.22);
+      ctx.lineTo(i * bw + bw - 1, h);
+      ctx.closePath();
+      ctx.fillStyle = '#c3ccdb';
+      ctx.fill();
+      ctx.strokeStyle = '#5b6478';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(i * bw + bw / 2 - 2, h * 0.9);
+      ctx.lineTo(i * bw + bw / 2, h * 0.3);
+      ctx.lineTo(i * bw + bw / 2 + 1, h * 0.9);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.fill();
+    }
+    ctx.fillStyle = '#4a5262';
+    ctx.fillRect(0, h - 4, w, 4);
+  });
+
+  // --- para --------------------------------------------------------------
+  art.coin = makeTexture(26, 26, (ctx, w, h) => {
+    const g = ctx.createRadialGradient(w * 0.36, h * 0.32, 2, w / 2, h / 2, w / 2);
+    g.addColorStop(0, '#fff3b0');
+    g.addColorStop(0.55, '#ffd23f');
+    g.addColorStop(1, '#e8a317');
+    ctx.beginPath(); ctx.arc(w / 2, h / 2, w / 2 - 1, 0, Math.PI * 2);
+    ctx.fillStyle = g; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = '#b7770d'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(w / 2, h / 2, w / 2 - 6, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(183,119,13,0.55)'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(w * 0.38, h * 0.34, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fill();
+  });
+
+  // --- bulut -------------------------------------------------------------
+  art.cloud = makeTexture(150, 62, (ctx, w, h) => {
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    const puff = (x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); };
+    puff(38, 40, 22); puff(68, 30, 28); puff(100, 38, 20); puff(120, 44, 15);
+    ctx.fillRect(30, 40, 92, 18);
+    ctx.fillStyle = 'rgba(210,232,246,0.9)';
+    ctx.fillRect(30, 52, 92, 6);
+  });
+
+  // --- çalı / dekor ------------------------------------------------------
+  art.bush = makeTexture(76, 40, (ctx, w, h) => {
+    const puff = (x, y, r, c) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); };
+    puff(22, 26, 16, '#3f9c48'); puff(44, 20, 19, '#47ab50'); puff(60, 28, 14, '#3f9c48');
+    ctx.fillStyle = '#47ab50'; ctx.fillRect(14, 26, 52, 14);
+    puff(40, 16, 8, '#5fc464');
+  });
+
+  // --- uzaktaki tepeler (parallax katmanı) -------------------------------
+  art.hillFar = makeTexture(520, 190, (ctx, w, h) => {
+    ctx.fillStyle = '#9fc4dd';
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    ctx.quadraticCurveTo(w * 0.18, h * 0.18, w * 0.38, h);
+    ctx.quadraticCurveTo(w * 0.55, h * 0.34, w * 0.76, h);
+    ctx.quadraticCurveTo(w * 0.88, h * 0.5, w, h);
+    ctx.closePath(); ctx.fill();
+  });
+
+  art.hillNear = makeTexture(560, 210, (ctx, w, h) => {
+    ctx.fillStyle = '#74b273';
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    ctx.quadraticCurveTo(w * 0.22, h * 0.24, w * 0.46, h);
+    ctx.quadraticCurveTo(w * 0.66, h * 0.36, w, h);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#67a366';
+    ctx.fillRect(0, h - 16, w, 16);
+  });
+
+  return art;
+}
+
+  exports.createArt = createArt;
+};
+
+__mods["oyun/actors.js"] = function (exports, __req, module) {
+// ==========================================================================
+//  Oyundaki karakterler ve nesneler.
+//  Hepsi motorun Entity sınıfından türüyor; motor bunların ne olduğunu bilmez.
+// ==========================================================================
+
+const { Entity, Body, clamp, approach, lerp, rand, TAU, roundRect } = __req("motor/index.js");
+const { TILE } = __req("oyun/levels.js");
+const { art } = __req("oyun/assets.js");
+
+// --- oyuncu ayarları (hepsi burada, kurcalaması kolay olsun diye) ---------
+const SPEED = 250;
+const ACCEL_GROUND = 2600;
+const ACCEL_AIR = 1600;
+const FRICTION_GROUND = 3000;
+const FRICTION_AIR = 460;
+const JUMP_V = 610;
+const COYOTE = 0.10;        // zeminden ayrıldıktan sonra zıplama hakkı (sn)
+const BUFFER = 0.13;        // yere değmeden önce basılan zıplama hatırlansın
+
+class Player extends Entity {
+  constructor(x, y) {
+    super(x, y, 22, 30);
+    this.body = new Body({ maxFall: 980 });
+    this.tag('player');
+    this.overlapTags = ['coin', 'enemy', 'goal', 'checkpoint'];
+    this.z = 20;
+
+    this.face = 1;
+    this.moveDir = 0;
+    this.coyote = 0;
+    this.buffer = 0;
+    this.airJumps = 1;
+    this.holdJump = false;
+    this.invuln = 0;
+    this.dead = false;
+    this.control = true;
+    this.squash = 1;
+    this.animT = rand(0, TAU);
+    this.blinkIn = rand(1.5, 4);
+    this.blink = 0;
+  }
+
+  update(dt) {
+    const input = this.scene.engine.input;
+    this.animT += dt;
+    if (this.invuln > 0) this.invuln -= dt;
+
+    this.blinkIn -= dt;
+    if (this.blinkIn <= 0) { this.blink = 0.11; this.blinkIn = rand(2, 5); }
+    if (this.blink > 0) this.blink -= dt;
+
+    this.squash = lerp(this.squash, 1, 1 - Math.exp(-11 * dt));
+
+    if (!this.control || this.dead) { this.moveDir = 0; this.holdJump = false; return; }
+
+    this.moveDir = input.axis('left', 'right');
+    // Zıplama BURADA okunuyor (kare başına bir kez); fizik adımı bunu tüketiyor.
+    // Yoksa bir karede iki fizik adımı koşarsa tek basış iki zıplama sayardı.
+    if (input.pressed('jump')) this.buffer = BUFFER;
+    this.holdJump = input.held('jump');
+    if (this.buffer > 0) this.buffer -= dt;
+  }
+
+  fixedUpdate(dt) {
+    const b = this.body;
+    if (this.dead) return;
+
+    // --- yatay hareket ---
+    if (this.moveDir !== 0) {
+      this.vx = approach(this.vx, this.moveDir * SPEED, (b.onGround ? ACCEL_GROUND : ACCEL_AIR) * dt);
+      this.face = this.moveDir;
+    } else {
+      this.vx = approach(this.vx, 0, (b.onGround ? FRICTION_GROUND : FRICTION_AIR) * dt);
+    }
+
+    // --- zıplama hakları ---
+    if (b.onGround) { this.coyote = COYOTE; this.airJumps = 1; }
+    else if (this.coyote > 0) this.coyote -= dt;
+
+    if (this.buffer > 0) {
+      if (this.coyote > 0) {
+        this._jump(JUMP_V, 'jump');
+        this.coyote = 0;
+      } else if (this.airJumps > 0) {
+        this.airJumps--;
+        this._jump(JUMP_V * 0.88, 'doubleJump');
+        this.scene.particles.burst(10, {
+          x: [this.x, this.right], y: this.bottom - 2,
+          speed: [40, 110], angle: [Math.PI * 0.15, Math.PI * 0.85],
+          life: [0.2, 0.4], size: [3, 6], color: ['#fff0b3', '#ffd166'], shape: 'circle',
+        });
+      }
+    }
+
+    // Zıplama tuşu bırakılınca yükseliş kesilsin -> kısa/uzun zıplama
+    if (this.vy < 0 && !this.holdJump) this.vy += 1500 * dt;
+    if (this.vy > 0) this.vy += 620 * dt;          // iniş biraz daha hızlı: daha "tok" his
+
+    // --- diken / haritadan düşme ---
+    const tm = this.scene.tilemap;
+    if (tm) {
+      let deadly = false;
+      tm.eachTileIn(this.x + 5, this.y + 10, this.w - 10, this.h - 12, (d) => {
+        if (d.deadly) deadly = true;
+      });
+      if (deadly) this.hurt();
+      if (this.y > tm.pixelHeight + 60) this.die();
+    }
+  }
+
+  _jump(power, sound) {
+    this.vy = -power;
+    this.buffer = 0;
+    this.squash = 1.28;
+    this.scene.engine.audio.play(sound);
+  }
+
+  onLand() {
+    if (this.vy > 220) {
+      this.squash = 0.68;
+      this.scene.engine.audio.play('land');
+      this.scene.particles.burst(8, {
+        x: [this.x, this.right], y: this.bottom - 2,
+        speed: [30, 90], angle: [Math.PI, Math.PI * 2],
+        life: [0.18, 0.36], size: [2, 5], color: ['#d9c9a8', '#b9a583'],
+        gravityY: 300,
+      });
+    }
+  }
+
+  onOverlap(o) {
+    if (o.is('coin')) { o.collect(); return; }
+    if (o.is('checkpoint')) { o.activate(); return; }
+    if (o.is('goal')) { this.scene.reachGoal(); return; }
+
+    if (o.is('enemy') && !o.dying) {
+      // Üstünden mi geldik? Bir önceki adımdaki ayak hizasına bakıyoruz —
+      // sadece "vy > 0" demek yandan sürtünürken de doğru çıkabiliyor.
+      const cameFromAbove = this.py + this.h <= o.y + 8;
+      if (this.vy > 0 && cameFromAbove) {
+        o.stomp();
+        this.vy = -JUMP_V * 0.62;
+        this.airJumps = 1;
+        this.squash = 0.7;
+        this.scene.camera.shake(0.18);
+        this.scene.addScore(50);
+      } else {
+        this.hurt();
+      }
+    }
+  }
+
+  hurt() {
+    if (this.invuln > 0 || this.dead) return;
+    this.invuln = 1.3;
+    this.vy = -320;
+    this.vx = -this.face * 240;
+    this.scene.camera.shake(0.35);
+    this.scene.engine.audio.play('hurt');
+    this.scene.particles.burst(14, {
+      x: this.cx, y: this.cy, speed: [60, 190], angle: [0, TAU],
+      life: [0.25, 0.5], size: [3, 6], color: ['#ff6b6b', '#ffd166'], shape: 'circle',
+    });
+    this.scene.onPlayerHurt();
+  }
+
+  die() {
+    if (this.dead) return;
+    this.dead = true;
+    this.control = false;
+    this.vy = -420;
+    this.body.collidesTiles = false;
+    this.body.collidesSolids = false;
+    this.scene.engine.audio.play('die');
+    this.scene.camera.shake(0.4);
+    this.scene.onPlayerDied();
+  }
+
+  render(r) {
+    // Hasar sonrası dokunulmazlıkta yanıp sönsün
+    if (this.invuln > 0 && Math.floor(this.invuln * 22) % 2 === 0) return;
+
+    const ctx = r.ctx;
+    const cx = this.rx + this.w / 2;
+    const bottom = this.ry + this.h;
+
+    // Havadayken hıza göre uzayıp kısalma — karaktere can veren en ucuz numara
+    let sy = this.squash;
+    if (!this.body.onGround) sy *= clamp(1 + this.vy / 2400, 0.86, 1.16);
+    const sx = 1 / sy;
+    const bw = this.w * 1.16 * sx;
+    const bh = this.h * sy;
+    const bx = cx - bw / 2;
+    const by = bottom - bh;
+
+    // gölge
+    ctx.save();
+    ctx.globalAlpha = 0.18;
+    ctx.fillStyle = '#000';
+    ctx.beginPath();
+    ctx.ellipse(cx, bottom + 2, this.w * 0.46, 4, 0, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+
+    // alev püskülü
+    const flick = Math.sin(this.animT * 14) * 2;
+    ctx.save();
+    ctx.fillStyle = '#ff9f43';
+    ctx.beginPath();
+    ctx.moveTo(cx - 5, by + 3);
+    ctx.quadraticCurveTo(cx + flick, by - 13, cx + 5, by + 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffe066';
+    ctx.beginPath();
+    ctx.moveTo(cx - 2.5, by + 2);
+    ctx.quadraticCurveTo(cx + flick * 0.6, by - 7, cx + 2.5, by + 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // gövde
+    const g = ctx.createLinearGradient(0, by, 0, by + bh);
+    g.addColorStop(0, '#ffd45e');
+    g.addColorStop(1, '#f79b25');
+    ctx.save();
+    roundRect(ctx, bx, by, bw, bh, Math.min(bw, bh) * 0.42);
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#c9701a';
+    ctx.stroke();
+    ctx.restore();
+
+    // gözler
+    const ex = cx + this.face * 3.5;
+    const ey = by + bh * 0.36;
+    const gap = 5.4;
+    ctx.save();
+    ctx.fillStyle = '#fff';
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.ellipse(ex + s * gap, ey, 4.1, this.blink > 0 ? 0.7 : 4.6, 0, 0, TAU);
+      ctx.fill();
+    }
+    if (this.blink <= 0) {
+      ctx.fillStyle = '#2b2233';
+      for (const s of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(ex + s * gap + this.face * 1.1, ey + 0.6, 2.1, 0, TAU);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    // yürürken küçük ağız
+    if (Math.abs(this.vx) > 30 && this.body.onGround) {
+      ctx.save();
+      ctx.strokeStyle = '#c9701a';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(ex, by + bh * 0.62, 3.2, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
+// ==========================================================================
+
+class Walker extends Entity {
+  constructor(x, y) {
+    super(x, y, 28, 26);
+    this.body = new Body();
+    this.tag('enemy');
+    this.z = 10;
+    this.dir = -1;
+    this.speed = 62;
+    this.dying = 0;
+    this.t = rand(0, TAU);
+  }
+
+  fixedUpdate(dt) {
+    this.t += dt * 6;
+    if (this.dying > 0) {
+      this.dying -= dt;
+      this.vx = 0;
+      if (this.dying <= 0) this.destroy();
+      return;
+    }
+
+    this.vx = this.dir * this.speed;
+    const b = this.body;
+    if (b.hitWall) this.dir = -b.hitWall;
+
+    // Kenardan aşağı yürümesin: bir adım ilerideki zemini yokla
+    const tm = this.scene.tilemap;
+    if (b.onGround && tm) {
+      const px = this.dir > 0 ? this.right + 3 : this.left - 3;
+      const py = this.bottom + 5;
+      if (!tm.isSolid(tm.colAt(px), tm.rowAt(py))) this.dir = -this.dir;
+    }
+  }
+
+  stomp() {
+    if (this.dying > 0) return;
+    this.dying = 0.28;
+    this.tags.delete('enemy');       // ezildikten sonra bir daha çarpmasın
+    this.body.collidesTiles = false;
+    this.scene.engine.audio.play('stomp');
+    this.scene.particles.burst(16, {
+      x: this.cx, y: this.cy, speed: [70, 210], angle: [0, TAU],
+      life: [0.24, 0.5], size: [3, 7], color: ['#a86fd6', '#c99cf0', '#6f4392'],
+      gravityY: 500, shape: 'circle',
+    });
+  }
+
+  render(r) {
+    const ctx = r.ctx;
+    const cx = this.rx + this.w / 2;
+    const bottom = this.ry + this.h;
+    const squash = this.dying > 0 ? 0.3 : 1 + Math.sin(this.t) * 0.06;
+    const bw = this.w * (this.dying > 0 ? 1.35 : 1 / squash);
+    const bh = this.h * squash;
+    const bx = cx - bw / 2;
+    const by = bottom - bh;
+
+    ctx.save();
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = '#000';
+    ctx.beginPath();
+    ctx.ellipse(cx, bottom + 2, this.w * 0.45, 3.6, 0, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+
+    const g = ctx.createLinearGradient(0, by, 0, by + bh);
+    g.addColorStop(0, '#b57ce0');
+    g.addColorStop(1, '#7d47b0');
+    ctx.save();
+    roundRect(ctx, bx, by, bw, bh, Math.min(bw, bh) * 0.45);
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#5b2f85';
+    ctx.stroke();
+    ctx.restore();
+
+    if (this.dying > 0) return;
+
+    // gözler — gittiği yöne bakar
+    const ex = cx + this.dir * 3;
+    const ey = by + bh * 0.4;
+    ctx.save();
+    ctx.fillStyle = '#fff';
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(ex + s * 5.5, ey, 4.2, 0, TAU);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#2b2233';
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(ex + s * 5.5 + this.dir * 1.4, ey + 0.5, 2, 0, TAU);
+      ctx.fill();
+    }
+    // kaşlar (kızgın görünsün)
+    ctx.strokeStyle = '#4a2670';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(ex - 9, ey - 6); ctx.lineTo(ex - 2, ey - 3.5);
+    ctx.moveTo(ex + 9, ey - 6); ctx.lineTo(ex + 2, ey - 3.5);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+// ==========================================================================
+
+class Coin extends Entity {
+  constructor(x, y) {
+    super(x + 5, y + 5, 22, 22);
+    this.tag('coin');
+    this.z = 6;
+    this.t = rand(0, TAU);
+  }
+
+  update(dt) { this.t += dt * 3.4; }
+
+  collect() {
+    this.scene.collectCoin(this);
+    this.destroy();
+  }
+
+  render(r) {
+    const spin = Math.cos(this.t * 1.3);
+    const bob = Math.sin(this.t) * 3;
+    r.sprite(art.coin, this.rx + this.w / 2, this.ry + this.h / 2 + bob, {
+      w: this.w + 4, h: this.h + 4,
+      anchorX: 0.5, anchorY: 0.5,
+      scaleX: Math.max(0.12, Math.abs(spin)),
+    });
+  }
+}
+
+// ==========================================================================
+
+class MovingPlatform extends Entity {
+  constructor(x, y, axis = 'x') {
+    super(x, y, TILE * 2, 16);
+    this.body = new Body({ kinematic: true });
+    this.solid = true;
+    this.tag('platform');
+    this.z = 9;
+    this.axis = axis;
+    this.speed = axis === 'x' ? 70 : 58;
+    this.range = axis === 'x' ? TILE * 3.6 : TILE * 5;
+    this.originX = x;
+    this.originY = y;
+    this.dir = 1;
+  }
+
+  fixedUpdate(dt) {
+    // Yataysa sağa-sola, dikeyse yukarı-aşağı gidip gelir
+    const offset = this.axis === 'x' ? this.x - this.originX : this.y - this.originY;
+    const min = this.axis === 'x' ? 0 : -this.range;
+    const max = this.axis === 'x' ? this.range : 0;
+    if (offset >= max && this.dir > 0) this.dir = -1;
+    if (offset <= min && this.dir < 0) this.dir = 1;
+
+    const v = this.speed * this.dir;
+    this.vx = this.axis === 'x' ? v : 0;
+    this.vy = this.axis === 'y' ? v : 0;
+
+    // Üstünde duranları birlikte taşı. Platformlar fizikte ÖNCE hareket
+    // ettiği için bu kaydırma, binenin kendi çarpışma çözümünden önce olur.
+    const dx = this.vx * dt;
+    const dy = this.vy * dt;
+    if (dx || dy) {
+      for (const e of this.scene.entities) {
+        if (!e.alive || !e.body || e.body.kinematic) continue;
+        if (e.right <= this.x + 2 || e.left >= this.x + this.w - 2) continue;
+        const feet = e.bottom;
+        if (feet >= this.y - 6 && feet <= this.y + 12) { e.x += dx; e.y += dy; }
+      }
+    }
+  }
+
+  render(r) {
+    const x = this.rx, y = this.ry;
+    r.rect(x, y, this.w, this.h, '#8d5c30', { radius: 4 });
+    r.rect(x, y, this.w, 6, '#c08c4e', { radius: 3 });
+    r.rect(x + 4, y + this.h - 4, this.w - 8, 3, '#6d4522');
+    for (let i = 1; i < 3; i++) r.rect(x + (this.w / 3) * i, y + 3, 2, this.h - 6, 'rgba(0,0,0,0.2)');
+    // hangi yöne gittiğini gösteren küçük ok
+    r.text(this.axis === 'x' ? '↔' : '↕', x + this.w / 2, y + this.h / 2 + 1, {
+      size: 11, align: 'center', baseline: 'middle', color: 'rgba(255,255,255,0.55)',
+    });
+  }
+}
+
+// ==========================================================================
+
+class Checkpoint extends Entity {
+  constructor(x, y) {
+    super(x + 10, y - TILE, 14, TILE * 2);
+    this.tag('checkpoint');
+    this.z = 4;
+    this.active = false;
+    this.t = 0;
+  }
+
+  update(dt) { this.t += dt * 4; }
+
+  activate() {
+    if (this.active) return;
+    this.active = true;
+    this.scene.setCheckpoint(this);
+    this.scene.engine.audio.play('checkpoint');
+    this.scene.particles.burst(18, {
+      x: this.cx, y: this.cy, speed: [50, 150], angle: [0, TAU],
+      life: [0.3, 0.6], size: [3, 6], color: ['#8ef7a8', '#ffffff'], shape: 'circle',
+    });
+  }
+
+  render(r) {
+    const x = this.rx, y = this.ry;
+    r.rect(x + 4, y, 5, this.h, '#9aa6b8', { radius: 2 });
+    r.circle(x + 6.5, y + 2, 4, '#c3ccdb');
+    if (this.active) {
+      const wave = Math.sin(this.t) * 3;
+      r.poly([[x + 9, y + 5], [x + 34, y + 11 + wave], [x + 9, y + 20]], '#4ade80');
+    } else {
+      r.poly([[x + 9, y + 5], [x + 26, y + 11], [x + 9, y + 18]], 'rgba(160,170,190,0.65)');
+    }
+  }
+}
+
+// ==========================================================================
+
+class Goal extends Entity {
+  constructor(x, y) {
+    super(x + 6, y - TILE * 2, 20, TILE * 3);
+    this.tag('goal');
+    this.z = 4;
+    this.t = 0;
+  }
+
+  update(dt) { this.t += dt * 3.6; }
+
+  render(r) {
+    const x = this.rx, y = this.ry;
+    r.rect(x + 6, y, 6, this.h, '#b8c1d1', { radius: 3 });
+    r.circle(x + 9, y + 2, 5, '#ffd23f');
+    // dalgalanan bayrak
+    const ctx = r.ctx;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(x + 12, y + 6);
+    for (let i = 0; i <= 10; i++) {
+      const p = i / 10;
+      ctx.lineTo(x + 12 + p * 42, y + 10 + Math.sin(this.t + p * 3.2) * 4 * p);
+    }
+    for (let i = 10; i >= 0; i--) {
+      const p = i / 10;
+      ctx.lineTo(x + 12 + p * 42, y + 30 + Math.sin(this.t + p * 3.2) * 4 * p);
+    }
+    ctx.closePath();
+    const g = ctx.createLinearGradient(x + 12, 0, x + 54, 0);
+    g.addColorStop(0, '#ff6b6b');
+    g.addColorStop(1, '#ff9f43');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+  exports.Player = Player;
+  exports.Walker = Walker;
+  exports.Coin = Coin;
+  exports.MovingPlatform = MovingPlatform;
+  exports.Checkpoint = Checkpoint;
+  exports.Goal = Goal;
+};
+
+  __req("oyun/main.js");
+})();
+</script>
+</body></html>
