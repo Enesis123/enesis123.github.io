@@ -35,7 +35,7 @@ export class Yaris {
       let g, c = 1;
       if (q.bot || q.bitti) {
         botSur(q.b, a, P, this, dt); g = q.b.g;
-        if (q.bot && !q.bitti) { const z = q.b.z, lider = this.enIyiInsan(); let f = lider ? kis((lider.a.ilerleme - a.ilerleme) / 400, -.07, .09) : 0; c = z.h * q.b.fark * (1 + f); this.botEsya(q, dt) } else c = .8;
+        if (q.bot && !q.bitti) { const z = q.b.z, lider = this.enIyiInsan(); let f = lider ? kis((lider.a.ilerleme - a.ilerleme) / 500, -z.kac, z.yet) : 0; c = z.h * q.b.fark * (1 + f); this.botEsya(q, dt) } else c = .8;
       } else {
         g = this.g;
         if (this.basD > -9) { const u = -this.basD; if (u < .45) { hizlan(a, u < .2 ? 1.5 : .9, 1.36); a.olay.push('kalkis') } this.basD = -9 }
@@ -48,7 +48,7 @@ export class Yaris {
         const c2 = carpis(a, b); if (c2 > 6) a.olay.push('tos');
         if (c2 && hl && !q.bitti) this.darbe(q, r.i, 'hali');
       }
-      if (!q.bitti) ruzgar(a, digerleri.map(r => r.a), dt);
+      if (!q.bitti && (!q.bot || q.b.z.d > .8)) ruzgar(a, digerleri.map(r => r.a), dt);
       if (q.eT > 0) { q.eT -= dt; if (q.eT <= 0 && q.e) this.gor('esya', q) }
       if (!q.bitti) this.topla(q);
       if (a.olay.length) { for (const o of a.olay) this.gor(o, q); a.olay.length = 0 }

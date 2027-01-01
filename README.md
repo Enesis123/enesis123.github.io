@@ -15,3 +15,4 @@ Oda kodu ile 1-8 kişilik 3D yarış. Bağlantı PeerJS (MIT) ile kurulur, oday�
 - Kod `tozu-dumana/kaynak/` içinde. Değişiklikten sonra orada `npm i three esbuild`, sonra `sh derle.sh`.
 - Pistler `pistler.js`, araç değerleri `fizik.js`, eşya ihtimalleri `esya.js`.
 - Araç, sürücü ve dekorlar `kaynak/blender/` içindeki betiklerle Blender'da üretildi. Çıkan `.glb` dosyaları `gltf-transform optimize` ile (meshopt) sıkıştırılıp `model/` içine kondu.
+- Müzikler `kaynak/muzik/bestele.py` ile bestelenip FluidR3 GM (MIT) çalgılarıyla kaydedildi. Kendi parçanı koymak için `muzik/` içindeki mp3'ü değiştir, `ses.js` içindeki `SURE` değerini döngü süresine göre düzelt.

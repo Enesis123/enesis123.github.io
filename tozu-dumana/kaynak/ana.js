@@ -97,7 +97,7 @@ function gorsel(o, q, m) {
   if (!Y || !cz.ar) return; const ben = Y.ben, b = q && q === ben, yk = q?.a && ben && Math.hypot(q.a.x - ben.a.x, q.a.z - ben.a.z) < 38; if (o !== 'say') cz.olay(o, q, m);
   switch (o) {
     case 'say': q ? buyuk(q, 'say', 900) : buyuk('Bas gaza!', 'git', 1200); S.cal(q ? 'say' : 'basla'); break;
-    case 'tur': if (b) { const son = m === Y.tur; buyuk(son ? 'Son tur!' : m + '. tur', 'tur', 1500); S.cal(son ? 'son' : 'tur'); if (son) S.muzikCal(PISTLER[Y.pist].anahtar, 1.13) } break;
+    case 'tur': if (b) { const son = m === Y.tur; buyuk(son ? 'Son tur!' : m + '. tur', 'tur', 1500); S.cal(son ? 'son' : 'tur'); if (son) S.muzikCal(PISTLER[Y.pist].anahtar, 1.1) } break;
     case 'kutu': if (b) S.cal('kutu'); break; case 'esya': if (b) S.cal('esya'); break;
     case 'cay': if (!b && yk) S.cal('turbo'); break; case 'driftturbo': case 'serit': case 'ruzgar': case 'kalkis': if (b) { S.cal('turbo'); if (o === 'kalkis') buyuk('Süper kalkış!', 'tur', 900); if (o === 'ruzgar') buyuk('Rüzgâr turbosu', 'kucuk', 800) } break;
     case 'zip': case 'sv1': case 'sv2': case 'sv3': case 'duvar': case 'tos': case 'in': if (b) S.cal(o); break; case 'numara': if (b) S.cal('sv2'); break;
@@ -164,6 +164,6 @@ async function ac() {
   try { await modelYukle(o => $('cubuk').style.setProperty('--o', o)) } catch (e) { console.error(e); $('yukleYazi').textContent = 'Oyun dosyaları inmedi. İnterneti kontrol edip sayfayı yenile.'; return }
   ik = cz.ikonlar(SK); $('tehlike').innerHTML = `<img src="${ik.terlik}" alt="Terlik geliyor">`; garajKur(); dugmeler(); saatKur(); requestAnimationFrame(kare); goster('giris'); $('cubuk').hidden = true;
   const k = kodTemiz(new URLSearchParams(location.search).get('oda')); if (k.length === 4) { $('kod').value = k; $('giris').classList.add('davetli'); $('davetYazi').hidden = false; $('davetYazi').textContent = `${k} odasına davetlisin. Aracını seç, Katıl'a bas.` }
-  window.TOZ = { bot: botSur, get Y() { return Y }, get oda() { return oda }, cz, K, get kat() { return kat }, get kur() { return kur } };
+  window.TOZ = { bot: botSur, S, get Y() { return Y }, get oda() { return oda }, cz, K, get kat() { return kat }, get kur() { return kur } };
 }
 ac();

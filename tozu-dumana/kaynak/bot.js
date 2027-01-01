@@ -1,6 +1,7 @@
+// h: en yuksek hiz carpani (1 = oyuncu). yet: geride kalinca aldigi ek, kac: one kacinca yavaslama. Duz yolda hicbir bot oyuncudan hizli degil.
 // Bilgisayar surucu: pisti ileri bakarak izler, virajda drift atar, tuzaktan kacar.
 import { kis, aci, zar } from './pist.js';
-export const ZOR = { kolay: { h: .87, d: .3, e: 1.7 }, orta: { h: .955, d: .7, e: 1.2 }, zor: { h: 1.01, d: 1, e: .8 } };
+export const ZOR = { kolay: { h: .84, d: .15, e: 2.4, yet: 0, kac: .1 }, orta: { h: .9, d: .4, e: 1.7, yet: .015, kac: .09 }, zor: { h: .965, d: .85, e: 1, yet: .025, kac: .05 } };
 export const botKur = (i, zorluk) => { const r = zar(i * 977 + 13); return { r, z: ZOR[zorluk] || ZOR.orta, yan: (r() - .5) * 5, yanT: 0, drift: false, sureT: 0, esyaT: 1 + r() * 2, fark: .985 + r() * .03, g: { gaz: 1, fren: false, don: 0, drift: false, basti: false }, takil: 0 } };
 export function botSur(b, a, P, yaris, dt) {
   const g = b.g; g.basti = false; g.fren = false; g.gaz = 1;

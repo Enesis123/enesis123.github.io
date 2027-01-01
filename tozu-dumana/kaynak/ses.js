@@ -1,9 +1,10 @@
-// Butun sesler burada uretilir, ses dosyasi yok. Muzik: hicaz makaminda kisa dongu, darbuka ve baglama benzeri tel.
+// Efektler burada uretilir, muzikler muzik/ klasorundeki dosyalardan calar.
 let c = null, ana, efk, muz, gur, kapali = false, motor = null, calan = null;
+export const muzikBilgi = () => ({ c: c?.state, calan: calan && { ad: calan.ad, hiz: calan.s.playbackRate.value }, t: c?.currentTime });
 export const sesDurum = () => !kapali;
 export function sesAc() {
   if (c) { if (c.state !== 'running') c.resume?.(); return } const A = window.AudioContext || window.webkitAudioContext; if (!A) return; c = new A(); ana = c.createDynamicsCompressor(); const g = c.createGain(); ana.connect(g); g.connect(c.destination); ana.cikis = g; g.gain.value = kapali ? 0 : .8;
-  efk = c.createGain(); efk.gain.value = .8; efk.connect(ana); muz = c.createGain(); muz.gain.value = .34; muz.connect(ana);
+  efk = c.createGain(); efk.gain.value = .8; efk.connect(ana); muz = c.createGain(); muz.gain.value = .5; muz.connect(ana);
   gur = c.createBuffer(1, c.sampleRate, c.sampleRate); const d = gur.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   if (bekleyen) muzikCal(...bekleyen);
 }
@@ -32,29 +33,15 @@ export function motorGuncelle(d) { // d: {v 0-1.5, turbo, drift, toprak} | null
   const vit = d.v * 3.2, dev = .45 + (vit % 1) * .35 + d.v * .35, h = 52 + dev * 105 + (d.turbo ? 40 : 0); m.o.frequency.setTargetAtTime(h, t, .05); m.o2.frequency.setTargetAtTime(h * .502, t, .05); m.f.frequency.setTargetAtTime(330 + d.v * 900 + (d.turbo ? 900 : 0), t, .06); m.g.gain.setTargetAtTime(.055 + d.v * .03, t, .08);
   m.bf.frequency.setTargetAtTime(d.toprak ? 320 : 1500 + d.v * 500, t, .05); m.bg.gain.setTargetAtTime(d.toprak ? .22 * Math.min(1, d.v) : d.drift ? .13 : 0, t, .05);
 }
-// ---- muzik
-const HIC = [0, 1, 4, 5, 7, 8, 10, 12, 13, 16, 17, 19]; // hicaz dizisi
-const SARKI = {
-  menu: { b: 104, k: 57, z: 'x..x..x.x..x..x.', e: ['0.2.4.3.2...1.0.', '2.3.4.5.4...3.2.', '4.5.7.5.4.3.2.1.', '2.1.0...0.......'], bas: [0, 0, 5, 0] },
-  sahil: { b: 152, k: 62, z: 'x.sxx.s.x.sxx.ss', e: ['7.5.4.5.7...4.5.', '4.3.2.3.4...2...', '7.8.9.8.7.5.4.5.', '4.3.2.1.0...0.2.', '4.4.5.7.5.4.3.4.', '5.5.7.8.7.5.4.5.', '9.8.7.5.4.5.7.5.', '4.2.1.2.0.......'], bas: [0, 0, 5, 0, 0, 5, 7, 0] },
-  peri: { b: 138, k: 57, z: 'x..sx.s.x..sx.ss', e: ['0...2.3.4...5.4.', '3.2.3.4.2...0...', '4...5.7.8...7.5.', '4.5.4.3.2...2.3.', '7.7.8.7.5.4.5.7.', '5.4.3.4.2...4.5.', '7.5.4.3.2.3.4.2.', '1.2.1.0.0.......'], bas: [0, 0, 5, 0, 7, 5, 0, 0] },
-  carsi: { b: 160, k: 52, z: 'x.ssx.x.x.ssx.ss', e: ['4.4.3.2.3.4.5.4.', '3.3.2.1.2...0.1.', '2.3.4.5.7.5.4.3.', '4.3.2.1.0...4.5.', '7.8.7.5.7...4.5.', '7.9.8.7.5...3.4.', '5.7.5.4.3.4.3.2.', '1.2.3.1.0.......'], bas: [0, 1, 5, 0, 0, 5, 1, 0] },
-};
-const f = n => 440 * 2 ** ((n - 69) / 12), TEL = new Map();
-function tel(n) { if (TEL.has(n)) return TEL.get(n); const sr = c.sampleRate, N = Math.round(sr / f(n)), L = Math.floor(sr * .75), b = c.createBuffer(1, L, sr), d = b.getChannelData(0), r = new Float32Array(N); for (let i = 0; i < N; i++) r[i] = Math.random() * 2 - 1; let y = 0; for (let i = 0; i < L; i++) { const j = i % N, v = r[j]; r[j] = (v + r[(j + 1) % N]) * .4975; y = y * .2 + v * .8; d[i] = y * (1 - i / L) } TEL.set(n, b); return b }
-const telCal = (n, t, v) => { const s = c.createBufferSource(), g = c.createGain(); s.buffer = tel(n); g.gain.value = v; s.connect(g).connect(muz); s.start(t) };
-export function muzikCal(ad, hiz = 1) {
-  bekleyen = [ad, hiz]; if (!c) return; if (calan && calan.ad === ad) { calan.hiz = hiz; return } muzikDur(true); bekleyen = [ad, hiz]; const S = SARKI[ad]; if (!S) return; const m = calan = { ad, hiz, i: 0, t: c.currentTime + .1 };
-  m.z = setInterval(() => {
-    if (c.state !== 'running') { m.t = c.currentTime + .1; return } if (m.t < c.currentTime - .3) m.t = c.currentTime + .05;
-    while (m.t < c.currentTime + .25) {
-      const a = 60 / (S.b * m.hiz) / 4 * (S.b > 120 ? 1 : 1), i = m.i++, o = Math.floor(i / 16) % S.e.length, k = i % 16, q = m.t - c.currentTime, tur = Math.floor(i / 16 / S.e.length), e = S.e[o][k], z = S.z[k];
-      if (z === 'x') { ton(k % 8 ? 190 : 120, k % 8 ? 130 : 52, .16, k % 8 ? .35 : .75, 'sine', q, muz) } else if (z === 's') his(3200, 2600, .05, .32, 1.2, 'bandpass', q, muz); if (ad !== 'menu' && k % 2) his(8200, 8000, .025, .1, 1, 'highpass', q, muz);
-      if (e !== '.') { const n = S.k + HIC[parseInt(e, 36)]; telCal(n + 12, m.t, .5); telCal(n + 12, m.t + a * .5, .2); if (tur % 2) ton(f(n + 24), f(n + 24), .14, .09, 'square', q, muz) }
-      if (k % 4 === 0 || (k % 8 === 6 && ad !== 'menu')) { const n = S.k - 12 + S.bas[o] + (k === 8 ? 7 : 0); ton(f(n), f(n), .2, .42, 'triangle', q, muz) }
-      m.t += a * (S.b > 120 ? 1 : 1);
-    }
-  }, 60);
+// ---- muzik: muzik/*.mp3 (kaynak/muzik/bestele.py uretir). Dosyada basta 0,5 sn pay var, dongu 0,5 -> 0,5 + sure.
+const SURE = { garaj: 76.8, sahil: 89.6, peri: 99.2, carsi: 99.2 }; let tampon = null, sonIstek = 0;
+const indir = ad => tampon?.ad === ad ? tampon.p : (tampon = { ad, p: fetch(`muzik/${ad}.mp3`).then(r => { if (!r.ok) throw 0; return r.arrayBuffer() }).then(b => new Promise((o, h) => c.decodeAudioData(b, o, h))) }).p;
+export async function muzikCal(ad, hiz = 1) {
+  if (ad === 'menu') ad = 'garaj'; bekleyen = [ad, hiz]; if (!c) return;
+  if (calan?.ad === ad) { if (calan.hiz !== hiz) { calan.hiz = hiz; calan.s.playbackRate.setTargetAtTime(hiz, c.currentTime, .25) } return }
+  const no = ++sonIstek; sus(.35); let b; try { b = await indir(ad) } catch { if (tampon?.ad === ad) tampon = null; return } if (no !== sonIstek || !bekleyen) return;
+  const s = c.createBufferSource(), g = c.createGain(), t = c.currentTime; hiz = bekleyen[1]; s.buffer = b; s.loop = true; s.loopStart = .5; s.loopEnd = .5 + SURE[ad]; s.playbackRate.value = hiz; g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(1, t + .12); s.connect(g).connect(muz); s.start(t, .49); calan = { ad, hiz, s, g };
 }
-export function muzikDur(ic) { if (!ic) bekleyen = null; if (calan) { clearInterval(calan.z); calan = null } }
+function sus(f) { if (!calan) return; const { s, g } = calan, t = c.currentTime; calan = null; g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(0, t, f / 3); s.stop(t + f * 2) }
+export function muzikDur() { bekleyen = null; sonIstek++; sus(.5) }
 document.addEventListener('visibilitychange', () => { if (c) document.hidden ? c.suspend() : c.resume() });
